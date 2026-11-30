@@ -42,7 +42,7 @@ export async function mergePdfSidecarAnnotations(
  try{
   signal?.throwIfAborted()
   // The engine may transfer its input buffer; keep the fetched original intact.
-  document=await cancellable(engine.open({kind:'bytes',bytes:original.slice(0)}),signal)
+  document=await cancellable(engine.open({kind:'bytes',bytes:original.slice(0)},{scope:['*']}),signal)
   const layout=await cancellable(document.pages.list(),signal),items:AnnotationBundle['items'][number][]=[],bundlePages=new Map<number,AnnotationBundle['pages'][number]>()
   let nextObjectNumber=1000000000
   for(const saved of snapshot){
@@ -67,9 +67,14 @@ export async function mergePdfSidecarAnnotations(
   if(Array.isArray(customOutline)){
    signal?.throwIfAborted()
    const validated=checkedPdfOutline(customOutline,{maxPage:layout.pages.length}).items
-   const existing=await cancellable(document.outline.get(),signal)
-   for(const item of existing.items){
-    if(item.parent===null)await cancellable(document.outline.delete(item.ref),signal)
+   for(let pass=0;pass<2;pass+=1){
+    const existing=await cancellable(document.outline.get(),signal)
+    if(!existing.items.length)break
+    const topLevel=existing.items.filter(item=>item.parent===null)
+    const targets=topLevel.length?topLevel:existing.items
+    for(const item of targets){
+     await cancellable(document.outline.delete(item.ref),signal)
+    }
    }
    const writeNodes=async(nodes:readonly PdfOutlineNode[],parent:OutlineItemRef|null,depth:number)=>{
     for(const node of nodes){
@@ -114,7 +119,7 @@ export async function exportAnnotatedPdf({viewer,courseId,sourceId,sourceUrl,sig
  const snapshot=checkedSnapshot(value),response=await fetch(sourceUrl,{signal})
  if(!response.ok)throw Error('无法读取原 PDF，未导出文件。')
  const original=await response.arrayBuffer();signal?.throwIfAborted()
- const engine=localEngine({fonts:[pdfAnnotationFont]})
+ const engine=localEngine({fonts:[pdfAnnotationFont],signedDocumentPolicy:'permit'})
  try{
   const bytes=await mergePdfSidecarAnnotations(engine,original,snapshot,signal,customOutline)
   return new Blob([bytes.slice().buffer as ArrayBuffer],{type:'application/pdf'})

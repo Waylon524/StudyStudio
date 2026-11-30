@@ -2,8 +2,8 @@ import { localEngine } from '@embedpdf/engine'
 import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ErrorInfo, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { PDFViewer, ToolbarItem, type Viewer, type ViewerConfig, type Layout, type CommandDefinition, type EmbedPdfViewerElement } from '@embedpdf/viewer-react'
-import { ChevronLeft, ChevronRight, Download, ListTree, LoaderCircle, MessageSquareQuote, RefreshCw, X } from 'lucide-react'
+import { PDFViewer, Panel, ToolbarItem, type Viewer, type ViewerConfig, type Layout, type CommandDefinition, type EmbedPdfViewerElement } from '@embedpdf/viewer-react'
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Download, LoaderCircle, MessageSquareQuote, RefreshCw, Search, X } from 'lucide-react'
 import type { PdfReaderProps, PdfRegionSelection } from './PdfReader'
 import type { PdfOutlineNode } from '../shared/pdf-outline.mjs'
 import { pdfAnnotationFont } from './embedPdfAnnotationMapping'
@@ -23,7 +23,10 @@ export type EmbedPdfReaderProps = PdfReaderProps & {
 }
 
 // Register before restoring annotations. A global CJK fallback can break source-page rendering.
-const engine = () => localEngine({fonts:[pdfAnnotationFont]})
+// Local study materials remain immutable on disk; allow in-memory outline & annotation sync even
+// when a source PDF carries owner-permission flags or signatures.
+const engine = () => localEngine({fonts:[pdfAnnotationFont],signedDocumentPolicy:'permit'})
+const viewerScope:ViewerConfig['scope'] = ['*']
 const fonts:ViewerConfig['fonts'] = [{...pdfAnnotationFont,label:'思源黑体'}]
 const plugins:ViewerConfig['plugins'] = {
   stage:{flow:'paged',spread:'none',zoom:{mode:'fit-width'},turnGestures:false,scrollChaining:false},
@@ -60,7 +63,7 @@ const commands:ViewerConfig<ReaderAppState>['commands'] = [
   ...hiddenTools.map(id=>({id,visible:()=>false,enabled:()=>false})),
   ...['free-text','line','square','circle','snapshot'].map((tool):CommandDefinition<ReaderAppState>=>({
     id:'tool:'+tool,
-    ...(tool==='snapshot'?{label:'框选区域',labelKey:'study.region'}:{}),
+    ...(tool==='snapshot'?{label:'框选区域',labelKey:'study.region'}:{iconAccent:()=>null}),
     run:async context=>{
       // The native edit handler consumes the next page gesture while editing.
       // End that session at an explicit tool change, never during an IME draft.
@@ -99,7 +102,6 @@ function DocumentReader(props:EmbedPdfReaderProps){
   const [downloadOpen,setDownloadOpen]=useState(false)
   const [exporting,setExporting]=useState(false)
   const [downloadError,setDownloadError]=useState('')
-  const [fallbackOutlineOpen,setFallbackOutlineOpen]=useState(false)
   const [confirmRegenerateOpen,setConfirmRegenerateOpen]=useState(false)
   const root=useRef<HTMLElement>(null)
   const viewerElement=useRef<EmbedPdfViewerElement|null>(null)
@@ -108,7 +110,6 @@ function DocumentReader(props:EmbedPdfReaderProps){
   const downloadMenu=useRef<HTMLDivElement>(null)
   const downloadTrigger=useRef<HTMLButtonElement>(null)
   const regenerateCancelRef=useRef<HTMLButtonElement>(null)
-  const prevGenerationStatus=useRef<string>('idle')
   const exportAbort=useRef<AbortController|null>(null)
   const exportBusy=useRef(false)
   const alive=useRef(true)
@@ -149,12 +150,13 @@ function DocumentReader(props:EmbedPdfReaderProps){
     outlineUpdates,
   })
   const outlineGenerating=outlineSync.generation.status==='generating'
+  const useSlottedOutline=Boolean(outlineSync.fallbackNeeded&&outlineSync.customItems)
   useEffect(()=>{
-    if(prevGenerationStatus.current==='generating'&&outlineSync.generation.status==='ready'&&outlineSync.fallbackNeeded&&outlineSync.customItems){
-      setFallbackOutlineOpen(true)
-    }
-    prevGenerationStatus.current=outlineSync.generation.status
-  },[outlineSync.generation.status,outlineSync.fallbackNeeded,outlineSync.customItems])
+    const el=viewerElement.current
+    if(!el)return
+    if(useSlottedOutline)el.setAttribute('data-study-custom-outline-panel','')
+    else el.removeAttribute('data-study-custom-outline-panel')
+  },[viewer,useSlottedOutline])
   useEffect(()=>{
     if(!confirmRegenerateOpen)return
     regenerateCancelRef.current?.focus()
@@ -277,7 +279,18 @@ function DocumentReader(props:EmbedPdfReaderProps){
     // Scope this to navigation panels only; their bottom buttons and Escape close them.
     const style=document.createElement('style')
     style.dataset.studyNavigationHeader='true'
-    style.textContent='[data-epdf-panel="thumbnails"] [data-epdf-panel-header],[data-epdf-panel="outline"] [data-epdf-panel-header]{display:none}[data-epdf-panel="outline"] [data-bar="outline-actions"]{padding:8px}[data-epdf-panel="outline"] [data-bar="outline-actions"] slot[name="item:study-outline-regenerate"]{display:flex;width:100%}'
+    style.textContent=[
+      '[data-epdf-panel="thumbnails"] [data-epdf-panel-header],[data-epdf-panel="outline"] [data-epdf-panel-header]{display:none}',
+      ':host([data-study-custom-outline-panel]) [data-epdf-panel="outline"] [data-bar="outline"]{display:none}',
+      '[data-epdf-panel="outline"] [data-bar="outline-actions"]{padding:8px}',
+      '[data-epdf-panel="outline"] [data-bar="outline-actions"] slot[name="item:study-outline-regenerate"]{display:flex;width:100%}',
+      '[data-bar="main"] [part~="toolbar-button"]{color:#171717;background:transparent;border:none;box-shadow:none;outline:none}',
+      '[data-bar="main"] [part~="toolbar-button"]:hover:not(:disabled){background:rgba(23,23,23,.06);box-shadow:none}',
+      '[data-bar="main"] :is([part~="toolbar-button-active"],[part~="toolbar-button"][aria-pressed="true"],[part~="toolbar-button"][aria-expanded="true"]),[data-bar="main"] :is([part~="toolbar-button-active"],[part~="toolbar-button"][aria-pressed="true"],[part~="toolbar-button"][aria-expanded="true"]):hover:not(:disabled){color:var(--accent,#c8795c);background:transparent;border:none;box-shadow:none}',
+      '[data-bar="main"] [part~="toolbar-button"]:disabled,[data-bar="main"] [part~="toolbar-button"]:disabled:hover{color:#9ca3af;opacity:1;background:transparent;box-shadow:none}',
+      '[data-bar="main"] [part~="toolbar-button"]:focus-visible{outline:2px solid var(--accent,#c8795c);outline-offset:2px}',
+      '[data-bar="main"] [part~="toolbar-button"] svg{color:currentColor}',
+    ].join('')
     shadow.append(style)
     const stopMotion=installNavigationExitMotion(viewer,viewerElement.current!)
     const stopFrames=installPageFrameRetention(viewer,viewerElement.current!)
@@ -339,7 +352,6 @@ function DocumentReader(props:EmbedPdfReaderProps){
   return <section className="pdf-reader embed-pdf-reader" ref={root} aria-label={t('pdf.readerAria')}>
     <header className="embed-pdf-reader-header">
       <strong className="embed-pdf-reader-title" title={source.name}>{source.name}</strong>
-      {outlineSync.fallbackNeeded&&outlineSync.customItems&&<button type="button" className={'embed-pdf-reader-icon'+(fallbackOutlineOpen?' is-active':'')} aria-label={t('pdf.outline')} title={t('pdf.outline')} aria-expanded={fallbackOutlineOpen} onClick={()=>setFallbackOutlineOpen(v=>!v)}><ListTree size={16}/></button>}
       {onAskSelection&&<button type="button" className="embed-pdf-reader-ask" onClick={onAskSelection} aria-label={askSelectionLabel} title={askSelectionLabel}><MessageSquareQuote size={16}/><span>{askSelectionLabel}</span></button>}
       <form className="embed-pdf-reader-pages" aria-label={t('pdf.pagesAria')} onSubmit={event=>{event.preventDefault();commitPage()}}>
         <button type="button" className="embed-pdf-reader-icon" aria-label={t('pdf.prevPage')} title={t('pdf.prevPage')} disabled={!pageCount||page<=1} onClick={()=>navigate(viewer?.tryGet('stage')?.getCurrentPageIndex()??page-1)}><ChevronLeft size={17}/></button>
@@ -357,13 +369,19 @@ function DocumentReader(props:EmbedPdfReaderProps){
       <button type="button" className="embed-pdf-reader-icon" aria-label={t('pdf.closeReader')} title={t('pdf.closeReader')} onClick={onClose}><X size={18}/></button>
     </header>
     <div className="embed-pdf-reader-viewer">
-      {outlineSync.fallbackNeeded&&fallbackOutlineOpen&&outlineSync.customItems&&<aside className="embed-pdf-fallback-outline" aria-label={t('pdf.outline')}>
-        <div className="embed-pdf-fallback-outline-head"><span>{t('pdf.outline')}</span><button type="button" aria-label={t('app.close')} onClick={()=>setFallbackOutlineOpen(false)}><X size={14}/></button></div>
-        <div className="embed-pdf-fallback-outline-bar">{outlineActionsBar}</div>
-        <div className="embed-pdf-fallback-outline-list"><FallbackOutlineTree items={outlineSync.customItems} onSelect={target=>{navigate(target);if(window.innerWidth<900)setFallbackOutlineOpen(false)}}/></div>
-      </aside>}
-      <PDFViewer className="study-embed-viewer" elementRef={viewerElement} src={source.url} onReady={ready} engine={engine} fonts={fonts} plugins={plugins} features={features} commands={commands} appState={appState} strings={strings} layout={readerLayout} locale={LOCALE_META[locale].embedPdfLocale} theme={{preference:'light',accent:'#9a634c'}} warnBeforeLeaving={false} readOnly={exporting||annotations.status==='loading'||annotations.status==='error'}>
+      <PDFViewer className="study-embed-viewer" elementRef={viewerElement} src={source.url} onReady={ready} engine={engine} scope={viewerScope} fonts={fonts} plugins={plugins} features={features} commands={commands} appState={appState} strings={strings} layout={readerLayout} locale={LOCALE_META[locale].embedPdfLocale} theme={{preference:'light',accent:'#9a634c'}} warnBeforeLeaving={false} readOnly={exporting||annotations.status==='loading'||annotations.status==='error'}>
         <ToolbarItem id="study-outline-regenerate">{outlineActionsBar}</ToolbarItem>
+        {useSlottedOutline&&outlineSync.customItems&&<Panel id="outline">
+          <SlottedOutlinePanel
+            items={outlineSync.customItems}
+            currentPage={page}
+            onSelect={target=>{
+              navigate(target)
+              const present=viewerElement.current?.shadowRoot?.querySelector('[data-epdf-panel="outline"]')?.getAttribute('data-present')
+              if(present&&present!=='dock')viewer?.tryGet('shell')?.close('outline')
+            }}
+          />
+        </Panel>}
       </PDFViewer>
     </div>
     {(error||downloadError||annotations.status==='error')&&<div className="embed-pdf-reader-error" role="status"><span>{error||downloadError||annotations.error}</span>{annotations.status==='error'&&<button type="button" onClick={annotations.retry}>{t('pdf.retrySave')}</button>}{error&&onViewerError&&<button type="button" onClick={onViewerError}>{t('pdf.useLegacyReader')}</button>}</div>}
@@ -380,11 +398,125 @@ function DocumentReader(props:EmbedPdfReaderProps){
   </section>
 }
 
-function FallbackOutlineTree({items,onSelect,depth=0}:{items:PdfOutlineNode[];onSelect:(page:number)=>void;depth?:number}){
-  return <ul className={depth>0?'is-nested':undefined}>{items.map((item,idx)=><li key={idx}>
-    <button type="button" onClick={()=>onSelect(item.page)} title={item.title}><span>{item.title}</span><small>{item.page}</small></button>
-    {item.children&&item.children.length>0&&<FallbackOutlineTree items={item.children} onSelect={onSelect} depth={depth+1}/>}
-  </li>)}</ul>
+type FlatOutlineEntry={key:string;parentKey:string|null;depth:number;node:PdfOutlineNode;hasChildren:boolean}
+
+function flattenOutlineEntries(nodes:readonly PdfOutlineNode[],parentKey:string|null=null,depth=0,out:FlatOutlineEntry[]=[]):FlatOutlineEntry[]{
+  nodes.forEach((node,idx)=>{
+    const key=parentKey===null?String(idx):`${parentKey}.${idx}`
+    const hasChildren=Array.isArray(node.children)&&node.children.length>0
+    out.push({key,parentKey,depth,node,hasChildren})
+    if(hasChildren)flattenOutlineEntries(node.children!,key,depth+1,out)
+  })
+  return out
+}
+
+function SlottedOutlinePanel({items,currentPage,onSelect}:{items:PdfOutlineNode[];currentPage:number;onSelect:(page:number)=>void}){
+  const {t}=useI18n()
+  const [filter,setFilter]=useState('')
+  const entries=useMemo(()=>flattenOutlineEntries(items),[items])
+  const [expanded,setExpanded]=useState<Record<string,boolean>>(()=>{
+    const initial:Record<string,boolean>={}
+    for(const entry of entries)if(entry.depth===0&&entry.hasChildren)initial[entry.key]=true
+    return initial
+  })
+  useEffect(()=>{
+    const next:Record<string,boolean>={}
+    for(const entry of entries)if(entry.depth===0&&entry.hasChildren)next[entry.key]=true
+    setExpanded(next)
+  },[entries])
+
+  const entryByKey=useMemo(()=>new Map(entries.map(entry=>[entry.key,entry])),[entries])
+  const parentKeys=useMemo(()=>entries.filter(entry=>entry.hasChildren).map(entry=>entry.key),[entries])
+  const needle=filter.trim().toLocaleLowerCase()
+  const visibleEntries=useMemo(()=>{
+    if(needle){
+      const shown=new Set<string>()
+      for(const entry of entries){
+        if(!entry.node.title.toLocaleLowerCase().includes(needle))continue
+        for(let cursor:FlatOutlineEntry|undefined=entry;cursor;cursor=cursor.parentKey?entryByKey.get(cursor.parentKey):undefined){
+          if(shown.has(cursor.key))break
+          shown.add(cursor.key)
+        }
+      }
+      return entries.filter(entry=>shown.has(entry.key))
+    }
+    const result:FlatOutlineEntry[]=[]
+    for(const entry of entries){
+      let hidden=false
+      for(let parent=entry.parentKey;parent;parent=entryByKey.get(parent)?.parentKey??null){
+        if(!expanded[parent]){hidden=true;break}
+      }
+      if(!hidden)result.push(entry)
+    }
+    return result
+  },[entries,entryByKey,expanded,needle])
+
+  const activeKey=useMemo(()=>{
+    let matched:FlatOutlineEntry|null=null
+    for(const entry of entries){
+      if(entry.node.page<=currentPage)matched=entry
+    }
+    if(!matched)return null
+    const visibleSet=new Set(visibleEntries.map(entry=>entry.key))
+    for(let cursor:FlatOutlineEntry|undefined=matched;cursor;cursor=cursor.parentKey?entryByKey.get(cursor.parentKey):undefined){
+      if(visibleSet.has(cursor.key))return cursor.key
+    }
+    return null
+  },[entries,entryByKey,visibleEntries,currentPage])
+
+  const toggleExpand=(key:string)=>setExpanded(prev=>prev[key]?Object.fromEntries(Object.entries(prev).filter(([k])=>k!==key)):{...prev,[key]:true})
+  const expandAll=()=>{
+    const next:Record<string,boolean>={}
+    for(const key of parentKeys)next[key]=true
+    setExpanded(next)
+  }
+  const collapseAll=()=>setExpanded({})
+
+  return <div className="embed-pdf-slotted-outline" aria-label={t('pdf.outline')}>
+    <div className="embed-pdf-slotted-outline-bar">
+      <label className="embed-pdf-slotted-outline-search">
+        <Search size={13} aria-hidden="true"/>
+        <input
+          type="search"
+          value={filter}
+          onChange={event=>setFilter(event.target.value)}
+          placeholder={t('pdf.filterBookmarks')}
+          aria-label={t('pdf.filterBookmarks')}
+        />
+      </label>
+      {parentKeys.length>0&&<div className="embed-pdf-slotted-outline-tools">
+        <button type="button" onClick={expandAll} aria-label={t('pdf.expandAllBookmarks')} title={t('pdf.expandAllBookmarks')}><ChevronsUpDown size={14}/></button>
+        <button type="button" onClick={collapseAll} aria-label={t('pdf.collapseAllBookmarks')} title={t('pdf.collapseAllBookmarks')}><ChevronsDownUp size={14}/></button>
+      </div>}
+    </div>
+    <div className="embed-pdf-slotted-outline-list" role="tree" aria-label={t('pdf.outlineItemsAria')}>
+      {visibleEntries.length===0?<p className="embed-pdf-slotted-outline-empty">{needle?t('pdf.noMatchingBookmarks'):t('pdf.outlineEmpty')}</p>:<ul>
+        {visibleEntries.map(entry=>{
+          const isOpen=needle?true:Boolean(expanded[entry.key])
+          const isActive=entry.key===activeKey
+          return <li key={entry.key} role="treeitem" aria-expanded={entry.hasChildren?isOpen:undefined} aria-selected={isActive}>
+            <div className={'embed-pdf-slotted-outline-row'+(isActive?' is-active':'')} style={{paddingLeft:8+entry.depth*14}}>
+              {entry.hasChildren?<button
+                type="button"
+                className="embed-pdf-slotted-outline-chevron"
+                aria-label={isOpen?t('pdf.collapseBookmark',{title:entry.node.title}):t('pdf.expandBookmark',{title:entry.node.title})}
+                onClick={()=>toggleExpand(entry.key)}
+              >{isOpen?<ChevronDown size={13}/>:<ChevronRight size={13}/>}</button>:<span className="embed-pdf-slotted-outline-spacer" aria-hidden="true"/>}
+              <button
+                type="button"
+                className="embed-pdf-slotted-outline-item"
+                title={entry.node.title}
+                onClick={()=>onSelect(entry.node.page)}
+              >
+                <span>{entry.node.title}</span>
+                <small>{entry.node.page}</small>
+              </button>
+            </div>
+          </li>
+        })}
+      </ul>}
+    </div>
+  </div>
 }
 /** The SDK removes closed panels immediately. Retain only its detached pixels for
  * a brief, inert exit; document layout and every real control close immediately. */

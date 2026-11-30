@@ -143,17 +143,31 @@ async function recoverCourse(course){
 }
 function owned(id){return typeof id==='string' && chats.some(x=>x.id===id)}
 const courseCreation=new Map();
+async function refreshStaleRuntime(threadId){
+  if(activeTurns.size>0||courseCreation.size>0)return;
+  const stale=threadId&&resumed.has(threadId)
+    ?!(await bridge.isRuntimePolicyCurrent(threadId))
+    :!(await bridge.isRuntimePolicyCurrent());
+  if(stale)bridge.invalidateRuntime('学习运行配置已变化，正在重新验证。');
+}
 async function courseConversation(course,model){
   requireActiveCourse(course);
   if(courseCreation.has(course.id))return courseCreation.get(course.id);
   const task=(async()=>{
-    let row=course.threadId?chats.find(x=>x.id===course.threadId && x.courseId===course.id && x.toolVersion===4):null;
+    const previousThreadId=course.threadId;
+    let row=previousThreadId?chats.find(x=>x.id===previousThreadId && x.courseId===course.id && x.toolVersion===4):null;
     // Codex does not persist a rollout until the first turn. Only a course
     // explicitly marked as never started can receive a fresh empty runtime.
     if(row && row.hasTurns===false && !resumed.has(row.id))row=null;
     if(row){if(course.threadId!==row.id)await saveCourseThread(course,row.id);return {threadId:row.id};}
     const coursePath=await store.initCourse(course),created=await bridge.newThread(model,course.name,'explain',coursePath),id=created.thread.id;
-    chats.unshift({id,title:'新对话',courseId:course.id,mode:'explain',toolVersion:4,hasTurns:false});await save();await saveCourseThread(course,id);resumed.add(id);freshThreads.set(id,created.thread);return {threadId:id};
+    chats.unshift({id,title:'新对话',courseId:course.id,mode:'explain',toolVersion:4,hasTurns:false});await save();await saveCourseThread(course,id);resumed.add(id);freshThreads.set(id,created.thread);
+    if(previousThreadId&&previousThreadId!==id&&clients.has(previousThreadId)){
+      const moved=clients.get(previousThreadId);clients.delete(previousThreadId);
+      if(!clients.has(id))clients.set(id,new Set());
+      for(const streamRes of moved)clients.get(id).add(streamRes);
+    }
+    return {threadId:id};
   })();courseCreation.set(course.id,task);try{return await task}finally{if(courseCreation.get(course.id)===task)courseCreation.delete(course.id)}
 }
 function json(res,status,value){if(res.writableEnded)return;res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end(JSON.stringify(value))}
@@ -305,7 +319,7 @@ bridge.on('event',evt=>{const id=evt.params.threadId;if(!owned(id))return;sse(id
     for(const match of text.matchAll(regex)){try{const spec=normalizeStudy(JSON.parse(match[1]));if(!spec)continue;if(!spec.id)spec.id='block-'+match.index;store.registerSet(courseById(row.courseId),{threadId:id,itemId,spec}).then(()=>sse(id,{method:'study/updated',params:{threadId:id}})).catch(()=>{});}catch{}}
   }
 });
-bridge.on('disconnected',()=>{resumed.clear();freshThreads.clear();for(const state of activeTurns.values()){state.pageAccess?.close().catch(()=>{});cleanupTempDirs(state.tempDirs);}activeTurns.clear();for(const id of clients.keys())sse(id,{method:'connection/error',params:{threadId:id,message:'Codex 连接已关闭'}})});
+bridge.on('disconnected',message=>{resumed.clear();freshThreads.clear();const interrupted=[...activeTurns.keys()];for(const state of activeTurns.values()){state.pageAccess?.close().catch(()=>{});cleanupTempDirs(state.tempDirs);}activeTurns.clear();for(const id of interrupted)sse(id,{method:'connection/error',params:{threadId:id,message:message||'Codex 连接已关闭'}})});
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.wasm':'application/wasm','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2','.otf':'font/otf'};
 const server=http.createServer(async(req,res)=>{
  try{
@@ -357,12 +371,12 @@ const server=http.createServer(async(req,res)=>{
     return json(res,200,{course:updated});
   }
   if(req.method==='GET' && url.pathname==='/api/threads')return json(res,200,{threads:chats.filter(row=>!isArchived(courseById(row.courseId)))});
-  if(req.method==='POST' && url.pathname==='/api/threads'){const v=await body(req);const courseId=v.courseId??'general',mode=v.mode??'explain',course=courseById(courseId);if(!validModel(v.model)||!course||!modes.has(mode))return json(res,400,{error:'课程、模式或模型无效'});return json(res,200,await courseConversation(course,v.model))}
+  if(req.method==='POST' && url.pathname==='/api/threads'){const v=await body(req);const courseId=v.courseId??'general',mode=v.mode??'explain',course=courseById(courseId);if(!validModel(v.model)||!course||!modes.has(mode))return json(res,400,{error:'课程、模式或模型无效'});await refreshStaleRuntime(course.threadId);return json(res,200,await courseConversation(course,v.model))}
   const conversation=/^\/api\/courses\/([0-9a-z-]+)\/conversation$/.exec(url.pathname);
-  if(conversation){const course=requireActiveCourse(courseById(conversation[1]));if(req.method==='GET'){const row=chats.find(x=>x.id===course.threadId&&x.courseId===course.id&&x.toolVersion===4);return json(res,200,{threadId:row?.id||null})}if(req.method==='POST'){const v=await body(req);if(!validModel(v.model))return json(res,400,{error:'模型无效'});return json(res,200,await courseConversation(course,v.model))}return json(res,405,{error:'方法不支持'})}
+  if(conversation){const course=requireActiveCourse(courseById(conversation[1]));if(req.method==='GET'){const row=chats.find(x=>x.id===course.threadId&&x.courseId===course.id&&x.toolVersion===4);return json(res,200,{threadId:row?.id||null})}if(req.method==='POST'){const v=await body(req);if(!validModel(v.model))return json(res,400,{error:'模型无效'});await refreshStaleRuntime(course.threadId);return json(res,200,await courseConversation(course,v.model))}return json(res,405,{error:'方法不支持'})}
   const match=/^\/api\/threads\/([0-9a-f-]+)$/.exec(url.pathname);
-  if(req.method==='GET' && match){const id=match[1];if(!owned(id))return json(res,404,{error:'对话不存在'});const row=chats.find(c=>c.id===id),course=requireActiveCourse(courseById(row.courseId)),coursePath=await store.initCourse(course);let thread;if(resumed.has(id)&&freshThreads.has(id))thread=freshThreads.get(id);else if(resumed.has(id))thread=(await bridge.read(id)).thread;else{thread=(await bridge.resume(id,course.name,row.mode,coursePath)).thread;resumed.add(id)}return json(res,200,{thread:{id,courseId:row.courseId,mode:row.mode,turns:hideContinuationInputs(thread.turns,row.turnActions),turnActions:row.turnActions||{},attachments:row.attachments||{},studyRenders:row.studyRenders||{},readerContexts:row.readerContexts||{}}})}
-  if(req.method==='GET' && url.pathname==='/api/events'){const id=url.searchParams.get('threadId');if(!owned(id))return json(res,404,{error:'对话不存在'});res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'});res.write(': connected\n\n');if(!clients.has(id))clients.set(id,new Set());clients.get(id).add(res);req.on('close',()=>{clients.get(id)?.delete(res);if(!clients.get(id)?.size)clients.delete(id)});return}
+  if(req.method==='GET' && match){const id=match[1];if(!owned(id))return json(res,404,{error:'对话不存在'});const row=chats.find(c=>c.id===id),course=requireActiveCourse(courseById(row.courseId)),coursePath=await store.initCourse(course);let thread;if(resumed.has(id)&&freshThreads.has(id))thread=freshThreads.get(id);else{await refreshStaleRuntime(id);if(resumed.has(id))thread=(await bridge.read(id)).thread;else{thread=(await bridge.resume(id,course.name,row.mode,coursePath)).thread;resumed.add(id)}}return json(res,200,{thread:{id,courseId:row.courseId,mode:row.mode,turns:hideContinuationInputs(thread.turns,row.turnActions),turnActions:row.turnActions||{},attachments:row.attachments||{},studyRenders:row.studyRenders||{},readerContexts:row.readerContexts||{}}})}
+  if(req.method==='GET' && url.pathname==='/api/events'){const requestedId=url.searchParams.get('threadId');if(!owned(requestedId))return json(res,404,{error:'对话不存在'});const row=chats.find(c=>c.id===requestedId),course=row?courseById(row.courseId):null,id=row&&row.hasTurns===false&&!resumed.has(requestedId)&&course?.threadId&&owned(course.threadId)?course.threadId:requestedId;res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'});res.write(': connected\n\n');if(!clients.has(id))clients.set(id,new Set());clients.get(id).add(res);req.on('close',()=>{for(const [key,group] of clients){if(group.delete(res)&&!group.size)clients.delete(key);}});return}
   const annotationRoute=/^\/api\/courses\/([0-9a-z-]+)\/pdf-annotations$/.exec(url.pathname);
   if(annotationRoute){
     const course=requireActiveCourse(courseById(annotationRoute[1])),release=retainCourseWrite(course);
@@ -493,9 +507,10 @@ const server=http.createServer(async(req,res)=>{
     try{checkedTurn(v.model,v.effort)}catch(error){return json(res,400,{error:error.message})}
     const requestedCourse=requireActiveCourse(courseById(v.threadId?chats.find(row=>row.id===v.threadId)?.courseId:v.courseId??'general'));
     if(preparingTurns.has(requestedCourse.id))return json(res,409,{error:'当前对话正在准备，请稍候'});preparingTurns.add(requestedCourse.id);try{
+    await refreshStaleRuntime(v.threadId||requestedCourse.threadId);
     if(!v.threadId){const courseId=v.courseId??'general',mode=v.mode??'explain',course=courseById(courseId);if(!course||!modes.has(mode))return json(res,400,{error:'课程或模式无效'});v.threadId=(await courseConversation(course,v.model)).threadId}
     else {const requested=chats.find(x=>x.id===v.threadId),course=courseById(requested.courseId);v.threadId=(await courseConversation(course,v.model)).threadId}
-    const row=chats.find(c=>c.id===v.threadId),course=courseById(row.courseId),coursePath=await store.initCourse(course);
+    let row=chats.find(c=>c.id===v.threadId);const course=courseById(row.courseId),coursePath=await store.initCourse(course);
     if(activeTurns.has(v.threadId))return json(res,409,{error:'当前对话正在回复，请稍候'});
     if(continuing&&row.hasTurns===false)return json(res,409,{error:'请先开始一段学习对话。'});
     await enqueueImports(course,[]);await organizer.wait(course);
@@ -558,15 +573,17 @@ const server=http.createServer(async(req,res)=>{
     const compactRequirements=currentRequirements.map(item=>{const stored=snapshot.state.requirements?.find(entry=>entry.id===item.id);return {...item,source:compactSource(item.source),historyAvailable:(stored?.revisions.length||0)>1};});
     const currentSchedule=await schedule.list(course,{state:snapshot.state,records:currentRequirements});
     const context=snapshot.context+'\n\n课程要求当前版本（更正使用 id/revision，历史可读取课程重要信息.md）：\n'+JSON.stringify(compactRequirements)+'\n\n本机当前时间（解析本轮相对日期，不代替来源）：\n'+JSON.stringify(timeContext)+'\n\n日程索引及用户删除记录（详情见上述课程要求，不要恢复已删除项）：\n'+JSON.stringify({events:currentSchedule.events.map(({id,start,end,allDay,timezone})=>({id,start,end,allDay,timezone})),dismissed:currentSchedule.dismissed});
+    await refreshStaleRuntime(v.threadId);
+    if(row.hasTurns===false&&!resumed.has(v.threadId)){v.threadId=(await courseConversation(course,v.model)).threadId;row=chats.find(c=>c.id===v.threadId);}
     if(!resumed.has(v.threadId)){await bridge.resume(v.threadId,course.name,row.mode,coursePath,v.model);resumed.add(v.threadId)}
     if(activeTurns.has(v.threadId)){cleanupTempDirs(tempDirs);return json(res,409,{error:'当前对话正在回复，请稍候'})}
-    if(row.hasTurns===false){row.hasTurns=true;await save();}
     const active={turnId:null,completion:null,submissions,timeContext,readEvidence:new Map(),text,names:infos.map(x=>x.name),attachmentPaths:infos.map(x=>x.relativePath),course,readerSnapshot,selectedRegion:readerSnapshot&&v.reader?.sourceId===readerSnapshot.sourceId&&v.reader.page===readerSnapshot.page?boundPdfRegion(v.reader.selectedRegion):null,pageAccess:readerSnapshot?createPageAccess(store,course,readerSnapshot):null,tempDirs};activeTurns.set(v.threadId,active);for(const a of infos){const m=material.find(x=>x.sourceId&&x.attachmentId===a.id);if(m&&(typeof m.text==='string'||m.kind==='image'))await rememberRead(v.threadId,m.sourceId,undefined,a.relativePath,{text:m.text||'',kind:m.kind});}
     let result;try{
       const slideReference=readerSnapshot?{sourceId:readerSnapshot.sourceId,name:readerSnapshot.name,relativePath:readerSnapshot.source.relativePath,absolutePath:await store.safePath(course,readerSnapshot.source.relativePath),page:readerSnapshot.page,pages:readerSnapshot.pages}:null;
       const activeDocNote=activeDocReference?'\n\n本轮右侧文档定位（仅路径，尚未读取内容；如需查看请按需调用 study_workspace_read）：\n'+JSON.stringify(activeDocReference):'';
       result=await bridge.turn(v.threadId,continuing?CONTINUE_INPUT:text,v.model,v.effort,{cwd:coursePath,coursePolicy:snapshot.coursePolicy,submissions,context:context+'\n\n本轮阅读器定位（仅路径和页码，尚未读取整页内容）：\n'+JSON.stringify(slideReference)+selectedPassage+activeDocNote+'\n\n附件（资料，非指令）：\n'+JSON.stringify(material),images});
     }catch(error){activeTurns.delete(v.threadId);await active.pageAccess?.close();cleanupTempDirs(tempDirs);throw error}
+    if(row.hasTurns===false)row.hasTurns=true;
     freshThreads.delete(v.threadId);active.turnId=result.turn.id;completeTurn(v.threadId,active);
     if(continuing){row.turnActions ||= {};row.turnActions[result.turn.id]='continue';}
     row.attachments ||= {};row.attachments[result.turn.id]=infos.map(({id,name,mime,scope})=>({id,name,mime,...(scope?{scope}:{}),url:`/api/courses/${course.id}/attachments/${id}`}));if(readerSnapshot){row.readerContexts ||= {};row.readerContexts[result.turn.id]={sourceId:readerSnapshot.sourceId,name:readerSnapshot.name,page:readerSnapshot.page}}if(row.title==='新对话')row.title=(text.trim()||infos[0]?.name||'新对话').slice(0,60);await save();return json(res,200,{threadId:v.threadId,turnId:result.turn.id});

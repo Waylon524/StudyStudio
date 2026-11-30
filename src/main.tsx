@@ -108,6 +108,7 @@ function App(){
  const finalStream=useRef(createFinalStream()),streamFrame=useRef<number|null>(null),lastStreamPaint=useRef(0),[hasFinalOutput,setHasFinalOutput]=useState(false)
  const events=useRef<EventSource|null>(null),activeThread=useRef<string|null>(null),activeCourse=useRef('general'),busyRef=useRef(false),activation=useRef(0),fileInput=useRef<HTMLInputElement>(null),uploadTarget=useRef<UploadTarget>('conversation'),composerInput=useRef<HTMLTextAreaElement>(null)
  const composerComposition=useRef({active:false,endedAt:-Infinity})
+ const coursePickerPointer=useRef(false),[coursePickerFocusVisible,setCoursePickerFocusVisible]=useState(false)
  const conversationFrame=useRef<HTMLElement>(null),conversationScroller=useRef<HTMLElement>(null),composerOverlay=useRef<HTMLDivElement>(null)
  useComposerLayout({input:composerInput,frame:conversationFrame,area:composerOverlay,scroller:conversationScroller,value:input,auxiliaryKey:error+'\0'+pendingFiles.map(file=>file.id).join(',')+'\0'+uploading+'\0'+Boolean(pdfSelection)})
  const {showScrollToBottom,scrollToBottom,resetScroll}=useConversationScroll({scroller:conversationScroller,content:messages,progress,resetKey:courseId+':'+(threadId||''),enabled:!loadingCourse&&messages.length>0})
@@ -273,9 +274,9 @@ function App(){
    return changed?next:old
   })
  }
- function queueFinalOutput(id:string){
+ function queueFinalOutput(stream:EventSource){
   if(streamFrame.current!==null)return
-  const render=(now:number)=>{if(activeThread.current!==id){streamFrame.current=null;return}if(now-lastStreamPaint.current<32){streamFrame.current=requestAnimationFrame(render);return}streamFrame.current=null;lastStreamPaint.current=now;paintFinalOutput()}
+  const render=(now:number)=>{if(events.current!==stream){streamFrame.current=null;return}if(now-lastStreamPaint.current<32){streamFrame.current=requestAnimationFrame(render);return}streamFrame.current=null;lastStreamPaint.current=now;paintFinalOutput()}
   streamFrame.current=requestAnimationFrame(render)
  }
  function finishFinalOutput(success=false,items:any[]=[]){if(streamFrame.current!==null)cancelAnimationFrame(streamFrame.current);streamFrame.current=null;if(!finalStream.current.finished)finishFinalStream(finalStream.current,{success,items});paintFinalOutput()}
@@ -300,12 +301,12 @@ function App(){
   events.current?.close();activeThread.current=id
   const stream=new EventSource('/api/events?threadId='+encodeURIComponent(id));events.current=stream
   stream.onmessage=event=>{
-   if(activeThread.current!==id)return
+   if(events.current!==stream)return
    const {method,params:p}=JSON.parse(event.data)
    if(method==='item/agentMessage/delta'||method==='item/started'&&p.item?.type==='agentMessage'){
-    if(applyFinalStream(finalStream.current,method,p))queueFinalOutput(id)
+    if(applyFinalStream(finalStream.current,method,p))queueFinalOutput(stream)
    }else if(method==='item/completed'&&p.item?.type==='agentMessage'){
-    turnOutputs.current.set(p.item.id,p.item);if(applyFinalStream(finalStream.current,method,p))queueFinalOutput(id)
+    turnOutputs.current.set(p.item.id,p.item);if(applyFinalStream(finalStream.current,method,p))queueFinalOutput(stream)
    }else if(method==='study/render'){
     const itemId=p.itemId||p.set?.id||crypto.randomUUID(),spec=p.spec||p.set
     if(spec)turnOutputs.current.set(itemId,{id:itemId,type:'studyRender',text:wrapStudySpec(spec)})
@@ -380,13 +381,15 @@ function App(){
   try{await waitForStudySubmissions(courseId)}catch(e:any){busyRef.current=false;setBusy(false);setProgress('');setError(e.message);return}
   resetScroll()
   turnOutputs.current.clear();resetFinalOutput();setError('');setBusy(true);busyRef.current=true;setProgress(tCurrent('progress.thinking'))
-  if(!continuing){setInput(current=>current===draftBeforeSave?'':current);setPendingFiles(current=>current.filter(file=>!attached.some(sent=>sent.id===file.id)));setMessages(old=>[...old,{id:crypto.randomUUID(),role:'user',text:text.trim(),attachments:attached}])}
+  const optimisticId=!continuing?crypto.randomUUID():null
+  if(optimisticId){setInput(current=>current===draftBeforeSave?'':current);setPendingFiles(current=>current.filter(file=>!attached.some(sent=>sent.id===file.id)));setMessages(old=>[...old,{id:optimisticId,role:'user',text:text.trim(),attachments:attached}])}
   try{
    if(activeThread.current!==threadId||!events.current)await connect(threadId)
    const value=await api('/turn',{threadId,text:text.trim(),attachmentIds:attached.map(a=>a.id),...(action?{action}:{}),model:turnModel,effort,reader,...(activeDocument?{activeDocument}:{})})
+   if(value.threadId&&value.threadId!==threadId){setThreadId(value.threadId);if(activeThread.current===threadId)activeThread.current=value.threadId}
    if(selected&&pdfSelectionRef.current===selected)clearPdfSelection()
    if(busyRef.current)setTurnId(value.turnId)
-  }catch(e:any){finishFinalOutput();setBusy(false);busyRef.current=false;setProgress('');setError(e.message);if(!continuing){setInput(text);setPendingFiles(attached)}}
+  }catch(e:any){finishFinalOutput();setBusy(false);busyRef.current=false;setProgress('');setError(e.message);if(optimisticId){setMessages(old=>old.filter(item=>item.id!==optimisticId));setInput(text);setPendingFiles(attached)}}
  }
  function send(event?:React.FormEvent){event?.preventDefault();return sendText(input)}
  function handleComposerKeyDown(event:React.KeyboardEvent<HTMLTextAreaElement>){
@@ -467,7 +470,7 @@ function App(){
  function chooseFiles(target:UploadTarget='conversation'){uploadTarget.current=target;fileInput.current?.click()}
  const askAgent=useEventCallback((text:string)=>{if(innerWidth<1000)setLeftOpen(false);if(innerWidth<900)setReaderVisible(false);void sendText(text,[])})
  function persistReader(course:string,value:{sourceId:string|null;page?:number}){const previous=readerWrites.current.get(course)||Promise.resolve();const pending=previous.catch(()=>{}).then(()=>api('/courses/'+encodeURIComponent(course)+'/reader',value));readerWrites.current.set(course,pending);const clear=()=>{if(readerWrites.current.get(course)===pending)readerWrites.current.delete(course)};void pending.then(clear,clear);return pending}
- async function openCourseware(source:Source,page?:number){
+ async function openCourseware(source:Source,page?:number,options?:{collapseLeft?:boolean}){
   if(!isPdfSource(source)){setError(tCurrent('composer.convertCoursewareToPdf'));return}
   const seq=++readerSequence.current,course=courseId;setOpeningPdf(true);setError('')
   try{
@@ -476,15 +479,15 @@ function App(){
    const r=value.reader,next:Reading={kind:'pdf',source:r.source||{...source,selected:true},page:r.page,pages:r.pages}
    const current=readingRef.current
    if(!current||current.kind!=='pdf'||current.source.id!==next.source.id||current.page!==next.page)clearPdfSelection()
-   readingRef.current=next;setReading(next);setReaderVisible(true);setFocusSource(undefined);if(innerWidth<1100)setLeftOpen(false);refresh()
+   readingRef.current=next;setReading(next);setReaderVisible(true);setFocusSource(undefined);if(options?.collapseLeft||innerWidth<1100)setLeftOpen(false);refresh()
   }catch(e:any){if(seq===readerSequence.current)setError(e.message)}finally{if(seq===readerSequence.current)setOpeningPdf(false)}
  }
- function openDocument(source:Source){
+ function openDocument(source:Source,options?:{collapseLeft?:boolean}){
   if(!isMarkdownSource(source)&&!isHtmlSource(source))return
   ++readerSequence.current;setOpeningPdf(false);setError('');clearPdfSelection()
   const next:Reading={kind:isHtmlSource(source)?'html':'markdown',source}
   readingRef.current=next;setReading(next);setReaderVisible(true);setFocusSource(undefined)
-  if(innerWidth<1100)setLeftOpen(false)
+  if(options?.collapseLeft||innerWidth<1100)setLeftOpen(false)
  }
  function openCanvasInReader(canvas:CanvasSpec,meta?:OpenCanvasMeta){
   ++readerSequence.current;setOpeningPdf(false);setError('');clearPdfSelection()
@@ -578,8 +581,8 @@ function App(){
  const onSidebarUpload=useEventCallback((target:'sources'|'courseware')=>chooseFiles(target))
  const onManageMaterials=useEventCallback(()=>showSettings('materials'))
  const onManagePractice=useEventCallback(()=>showSettings('practice'))
- const onSidebarOpenCourseware=useEventCallback((source:Source,page?:number)=>{void openCourseware(source,page)})
- const onSidebarOpenDocument=useEventCallback(openDocument)
+ const onSidebarOpenCourseware=useEventCallback((source:Source,page?:number)=>{void openCourseware(source,page,{collapseLeft:true})})
+ const onSidebarOpenDocument=useEventCallback((source:Source)=>{openDocument(source,{collapseLeft:true})})
  const onSidebarDraftMessage=useEventCallback((text:string)=>{setInput(text);if(innerWidth<1000)setLeftOpen(false);if(innerWidth<900)setReaderVisible(false);composerInput.current?.focus()})
  const onPdfPageChange=useEventCallback(changePage)
  const onCloseReader=useEventCallback(closeReader)
@@ -644,58 +647,60 @@ function App(){
 
  return <div className={'studio-shell'+(draggingFiles?' is-dragging-files':'')} onDragOverCapture={e=>{if((e.target as HTMLElement).closest?.('[data-study-answer-input],.settings-backdrop'))clearDragState()}} onDropCapture={e=>{if((e.target as HTMLElement).closest?.('[data-study-answer-input],.settings-backdrop'))clearDragState()}} onDragOver={e=>{if(settingsOpen||(e.target as HTMLElement).closest?.('.settings-backdrop,[data-study-answer-input]'))return;if(Array.from(e.dataTransfer.types||[]).includes('Files')){e.preventDefault();e.dataTransfer.dropEffect='copy';if(!draggingFiles)setDraggingFiles(true);const nextZone=resolveDropZone(e.target,{leftOpen,leftTab});setActiveDropZone(prev=>prev===nextZone?prev:nextZone)}}} onDragLeave={e=>{if(!e.relatedTarget||!e.currentTarget.contains(e.relatedTarget as Node))clearDragState()}} onDrop={e=>{if(settingsOpen||(e.target as HTMLElement).closest?.('.settings-backdrop,[data-study-answer-input]'))return;e.preventDefault();const zone=resolveDropZone(e.target,{leftOpen,leftTab});clearDragState();void upload(e.dataTransfer.files,zone)}}>
   <input ref={fileInput} type="file" multiple className="sr-only" aria-label={t('topbar.uploadFilesAria')} onChange={e=>upload(e.target.files)}/>
-  <header className="studio-topbar"><div className="studio-header-left"><button className="icon-button" aria-label={leftOpen?t('topbar.collapseSidebar'):t('topbar.expandSidebar')} aria-expanded={leftOpen} onClick={()=>{setLeftOpen(!leftOpen);if(!leftOpen&&innerWidth<1000)setReaderVisible(false)}}><PanelLeft size={19}/></button><a className="studio-brand" href="/" onClick={e=>e.preventDefault()}><span>Study Studio</span></a><span className="studio-header-divider"/><label className="studio-course-picker"><span className="sr-only">{t('topbar.course')}</span>{!loadingCourse&&<CourseAvatar courseId={courseId} size={24}/>}<select aria-label={t('topbar.course')} value={courseId} onChange={e=>void activateCourse(e.target.value)} disabled={busy||uploading}>{courses.map(c=><option key={c.id} value={c.id}>{courseDisplayName(c)}</option>)}</select><ChevronDown size={13}/></label><button className="icon-button" aria-label={t('topbar.addCourse')} onClick={()=>setAdding(v=>!v)} disabled={busy||uploading||loadingCourse}><Plus size={16}/></button></div><div className="studio-header-right">{openingPdf&&<span className="studio-opening"><span className="spinner"/>{t('topbar.openingCourseware')}</span>}{reading&&!readerVisible&&<button className="reader-toggle" aria-label={readerVisible?t('topbar.collapseReader'):t('topbar.expandReader')} onClick={()=>{setReaderVisible(!readerVisible);if(innerWidth<1000)setLeftOpen(false)}}><PanelRight size={17}/><span>{readerToggleLabel}</span></button>}<button type="button" className="icon-button studio-settings-button" aria-label={t('topbar.settings')} title={t('topbar.settingsTitle')} onClick={()=>showSettings()}><Settings size={17}/></button><span className={'connection-dot '+(status?.authenticated?'online':'')} title={status?.authenticated?t('app.codexConnected'):t('app.codexConnecting')}/></div></header>
-  {adding&&<form className="studio-course-add" onSubmit={addCourse}><input autoFocus aria-label={t('topbar.newCourseName')} placeholder={t('topbar.courseNamePlaceholder')} value={courseName} onChange={e=>setCourseName(e.target.value)} maxLength={80}/><button type="submit">{t('app.add')}</button><button type="button" aria-label={t('topbar.cancelAddCourse')} onClick={()=>setAdding(false)}><X size={15}/></button></form>}
-  <main className="studio-body">
-   {leftOpen&&<button className="studio-left-scrim" aria-label={t('topbar.closeSidebarScrim')} onClick={()=>setLeftOpen(false)}/>}<AnimatedSidebar open={leftOpen} width={actualLeftWidth+5} side="left" keepMounted frameRef={leftFrameRef}><aside ref={leftPaneRef} className="studio-left" style={{width:actualLeftWidth}} data-drop-zone={leftOpen?sidebarPrimaryZone:undefined}><CourseContextPanel key={courseId} courseId={courseId} revision={revision} tab={leftTab} onTabChange={setLeftTab} onUpload={onSidebarUpload} onManageMaterials={onManageMaterials} onManagePractice={onManagePractice} uploadInProgress={uploading} skippedCourseware={skippedCourseware} onOpenCourseware={onSidebarOpenCourseware} onOpenDocument={onSidebarOpenDocument} onOpenCanvas={onOpenCanvas} currentSourceId={currentReadingSourceId} onAskAgent={askAgent} onDraftMessage={onSidebarDraftMessage} onChanged={refresh} renderMarkdown={renderMarkdown} focusSourceId={focusSource?.id} focusSourcePage={focusSource?.page}/>{draggingFiles&&leftOpen&&<div className={'zone-drop-overlay is-sidebar'+(activeDropZone===sidebarPrimaryZone?' is-active':'')} aria-hidden="true"><div className="zone-drop-card">{sidebarPrimaryZone==='courseware'?<Presentation size={24}/>:<FolderOpen size={24}/>}<strong>{sidebarPrimaryZone==='courseware'?t('drop.coursewareTitle',{course:currentCourseName}):t('drop.sourcesTitle',{course:currentCourseName})}</strong><span>{sidebarPrimaryZone==='courseware'?t('drop.coursewareDesc'):t('drop.sourcesDesc')}</span></div><div className={'drop-zone-pill'+(activeDropZone===sidebarSecondaryZone?' is-active':'')} data-drop-zone={sidebarSecondaryZone}>{sidebarSecondaryZone==='courseware'?<Presentation size={15}/>:<FolderOpen size={15}/>}<span>{sidebarSecondaryZone==='courseware'?t('drop.switchToCourseware'):t('drop.switchToSources')}</span></div></div>}</aside><div className="studio-resizer left" role="separator" aria-label={t('topbar.resizeLeft')} aria-orientation="vertical" aria-valuemin={220} aria-valuemax={420} aria-valuenow={actualLeftWidth} tabIndex={0} onPointerDown={e=>resizeStart(e,'left')} onPointerMove={resizeMove} onPointerUp={resizeEnd} onPointerCancel={resizeEnd} onKeyDown={e=>resizeKey(e,'left')} onDoubleClick={()=>setLeftWidth(280)}/></AnimatedSidebar>
-   <section ref={conversationFrame} className={'conversation'+(!loadingCourse&&!messages.length?' is-empty':'')} data-drop-zone="conversation">
-    <h1 className="sr-only">{currentCourseName}</h1>
-    <section ref={conversationScroller} className="reading-pane" aria-label={t('course.conversationAria')}><div className="reading-column messages">
-     {loadingCourse?<div className="course-loading"><span className="spinner"/>{t('course.opening')}</div>:!messages.length?<div className="welcome"><div className="welcome-title"><CourseAvatar courseId={courseId} size={48}/><h2>{t('course.welcome')}</h2></div></div>:<ConversationMessages messages={messages} courseId={courseId} threadId={threadId} onLearningChange={refresh} onAskAgent={askAgent} onOpenSource={onMessageSource} onOpenAttachment={onMessageAttachment} onOpenCanvas={onOpenCanvas} renderMarkdown={renderMarkdown}/>}
-     {busy&&!hasFinalOutput&&<ThinkingIndicator courseId={courseId} preset={preset}/>}<div className="message-end"/>
-    </div></section>
-    {draggingFiles&&<div className={'zone-drop-overlay is-chat'+(activeDropZone==='conversation'?' is-active':'')} aria-hidden="true">
-     {!leftOpen&&<div className="drop-zone-dock">
-      <div className={'drop-zone-dock-item'+(activeDropZone==='sources'?' is-active':'')} data-drop-zone="sources"><FolderOpen size={18}/><div><strong>{t('drop.dockSources')}</strong><span>{t('drop.dockSourcesHint')}</span></div></div>
-      <div className={'drop-zone-dock-item'+(activeDropZone==='courseware'?' is-active':'')} data-drop-zone="courseware"><Presentation size={18}/><div><strong>{t('drop.dockCourseware')}</strong><span>{t('drop.dockCoursewareHint')}</span></div></div>
+  <div className="studio-primary">
+   <header className="studio-topbar"><div className="studio-header-left"><button className="icon-button" aria-label={leftOpen?t('topbar.collapseSidebar'):t('topbar.expandSidebar')} aria-expanded={leftOpen} onClick={()=>{setLeftOpen(!leftOpen);if(!leftOpen&&innerWidth<1000)setReaderVisible(false)}}><PanelLeft size={18}/></button><a className="studio-brand" href="/" onClick={e=>e.preventDefault()}><span>Study Studio</span></a><span className="studio-header-divider"/><label className={'studio-course-picker'+(!busy&&!uploading&&coursePickerFocusVisible?' is-focus-visible':'')} onPointerDown={e=>{if(!(e.target as HTMLElement).closest?.('.course-avatar')){coursePickerPointer.current=true;setCoursePickerFocusVisible(false)}}} onMouseDown={e=>{if(!(e.target as HTMLElement).closest?.('.course-avatar')){coursePickerPointer.current=true;setCoursePickerFocusVisible(false)}}}><span className="sr-only">{t('topbar.course')}</span>{!loadingCourse&&<CourseAvatar courseId={courseId} size={20}/>}<select aria-label={t('topbar.course')} value={courseId} onFocus={()=>{if(!coursePickerPointer.current)setCoursePickerFocusVisible(true)}} onBlur={()=>{coursePickerPointer.current=false;setCoursePickerFocusVisible(false)}} onKeyDown={e=>{if(e.key!=='Tab'&&e.key!=='Escape'){coursePickerPointer.current=false;setCoursePickerFocusVisible(true)}}} onChange={e=>{const next=e.target.value;if(coursePickerPointer.current)e.currentTarget.blur();void activateCourse(next)}} disabled={busy||uploading}>{courses.map(c=><option key={c.id} value={c.id}>{courseDisplayName(c)}</option>)}</select><ChevronDown size={13}/></label><button className="icon-button" aria-label={t('topbar.addCourse')} onClick={()=>setAdding(v=>!v)} disabled={busy||uploading||loadingCourse}><Plus size={16}/></button></div><div className="studio-header-right">{openingPdf&&<span className="studio-opening"><span className="spinner"/>{t('topbar.openingCourseware')}</span>}{reading&&!readerVisible&&<button className="reader-toggle" aria-label={readerVisible?t('topbar.collapseReader'):t('topbar.expandReader')} onClick={()=>{setReaderVisible(!readerVisible);if(innerWidth<1000)setLeftOpen(false)}}><PanelRight size={16}/><span>{readerToggleLabel}</span></button>}<button type="button" className="icon-button studio-settings-button" aria-label={t('topbar.settings')} title={t('topbar.settingsTitle')} onClick={()=>showSettings()}><Settings size={17}/></button><span className={'connection-dot '+(status?.authenticated?'online':'')} title={status?.authenticated?t('app.codexConnected'):t('app.codexConnecting')}/></div></header>
+   {adding&&<form className="studio-course-add" onSubmit={addCourse}><input autoFocus aria-label={t('topbar.newCourseName')} placeholder={t('topbar.courseNamePlaceholder')} value={courseName} onChange={e=>setCourseName(e.target.value)} maxLength={80}/><button type="submit">{t('app.add')}</button><button type="button" aria-label={t('topbar.cancelAddCourse')} onClick={()=>setAdding(false)}><X size={15}/></button></form>}
+   <main className="studio-body">
+    {leftOpen&&<button className="studio-left-scrim" aria-label={t('topbar.closeSidebarScrim')} onClick={()=>setLeftOpen(false)}/>}<AnimatedSidebar open={leftOpen} width={actualLeftWidth+5} side="left" keepMounted frameRef={leftFrameRef}><aside ref={leftPaneRef} className="studio-left" style={{width:actualLeftWidth}} data-drop-zone={leftOpen?sidebarPrimaryZone:undefined}><CourseContextPanel key={courseId} courseId={courseId} revision={revision} tab={leftTab} onTabChange={setLeftTab} onUpload={onSidebarUpload} onManageMaterials={onManageMaterials} onManagePractice={onManagePractice} uploadInProgress={uploading} skippedCourseware={skippedCourseware} onOpenCourseware={onSidebarOpenCourseware} onOpenDocument={onSidebarOpenDocument} onOpenCanvas={onOpenCanvas} currentSourceId={currentReadingSourceId} onAskAgent={askAgent} onDraftMessage={onSidebarDraftMessage} onChanged={refresh} renderMarkdown={renderMarkdown} focusSourceId={focusSource?.id} focusSourcePage={focusSource?.page}/>{draggingFiles&&leftOpen&&<div className={'zone-drop-overlay is-sidebar'+(activeDropZone===sidebarPrimaryZone?' is-active':'')} aria-hidden="true"><div className="zone-drop-card">{sidebarPrimaryZone==='courseware'?<Presentation size={24}/>:<FolderOpen size={24}/>}<strong>{sidebarPrimaryZone==='courseware'?t('drop.coursewareTitle',{course:currentCourseName}):t('drop.sourcesTitle',{course:currentCourseName})}</strong><span>{sidebarPrimaryZone==='courseware'?t('drop.coursewareDesc'):t('drop.sourcesDesc')}</span></div><div className={'drop-zone-pill'+(activeDropZone===sidebarSecondaryZone?' is-active':'')} data-drop-zone={sidebarSecondaryZone}>{sidebarSecondaryZone==='courseware'?<Presentation size={15}/>:<FolderOpen size={15}/>}<span>{sidebarSecondaryZone==='courseware'?t('drop.switchToCourseware'):t('drop.switchToSources')}</span></div></div>}</aside><div className="studio-resizer left" role="separator" aria-label={t('topbar.resizeLeft')} aria-orientation="vertical" aria-valuemin={220} aria-valuemax={420} aria-valuenow={actualLeftWidth} tabIndex={0} onPointerDown={e=>resizeStart(e,'left')} onPointerMove={resizeMove} onPointerUp={resizeEnd} onPointerCancel={resizeEnd} onKeyDown={e=>resizeKey(e,'left')} onDoubleClick={()=>setLeftWidth(280)}/></AnimatedSidebar>
+    <section ref={conversationFrame} className={'conversation'+(!loadingCourse&&!messages.length?' is-empty':'')} data-drop-zone="conversation">
+     <h1 className="sr-only">{currentCourseName}</h1>
+     <section ref={conversationScroller} className="reading-pane" aria-label={t('course.conversationAria')}><div className="reading-column messages">
+      {loadingCourse?<div className="course-loading"><span className="spinner"/>{t('course.opening')}</div>:!messages.length?<div className="welcome"><div className="welcome-title"><CourseAvatar courseId={courseId} size={48}/><h2>{t('course.welcome')}</h2></div></div>:<ConversationMessages messages={messages} courseId={courseId} threadId={threadId} onLearningChange={refresh} onAskAgent={askAgent} onOpenSource={onMessageSource} onOpenAttachment={onMessageAttachment} onOpenCanvas={onOpenCanvas} renderMarkdown={renderMarkdown}/>}
+      {busy&&!hasFinalOutput&&<ThinkingIndicator courseId={courseId} preset={preset}/>}<div className="message-end"/>
+     </div></section>
+     {draggingFiles&&<div className={'zone-drop-overlay is-chat'+(activeDropZone==='conversation'?' is-active':'')} aria-hidden="true">
+      {!leftOpen&&<div className="drop-zone-dock">
+       <div className={'drop-zone-dock-item'+(activeDropZone==='sources'?' is-active':'')} data-drop-zone="sources"><FolderOpen size={18}/><div><strong>{t('drop.dockSources')}</strong><span>{t('drop.dockSourcesHint')}</span></div></div>
+       <div className={'drop-zone-dock-item'+(activeDropZone==='courseware'?' is-active':'')} data-drop-zone="courseware"><Presentation size={18}/><div><strong>{t('drop.dockCourseware')}</strong><span>{t('drop.dockCoursewareHint')}</span></div></div>
+      </div>}
+      <div className="zone-drop-card"><MessageSquarePlus size={26}/><strong>{t('drop.chatTitle')}</strong><span>{t('drop.chatDesc')}</span></div>
      </div>}
-     <div className="zone-drop-card"><MessageSquarePlus size={26}/><strong>{t('drop.chatTitle')}</strong><span>{t('drop.chatDesc')}</span></div>
-    </div>}
-    <div className="composer-area" ref={composerOverlay}><div className="composer-column">{showScrollToBottom&&<button type="button" className="conversation-bottom-button" aria-label={t('composer.scrollBottom')} title={t('composer.scrollBottom')} onPointerDown={event=>event.preventDefault()} onClick={scrollToBottom}><ArrowDown size={17}/></button>}{error&&<div className="app-error" role="alert"><span>{error}</span>{!threadId&&<button onClick={()=>void activateCourse(courseId)}>{t('app.retry')}</button>}<button aria-label={t('app.closeError')} onClick={()=>setError('')}>×</button></div>}
-     {!!pendingFiles.length&&<div className="pending-attachments">{pendingFiles.map(a=><span key={a.id}><FileText size={13}/>{a.name}<button type="button" aria-label={t('composer.removeAttachment',{name:a.name})} onClick={()=>removePendingFile(a)}><X size={12}/></button></span>)}</div>}
-     {pdfSelection&&<div className="pending-attachments">
-      <span className="pdf-selection-chip">
-       <FileText size={13}/>
-       <span className="pdf-selection-page">{'text' in pdfSelection?t('composer.pdfTextQuote',{page:pdfSelection.page}):t('composer.pdfRegionQuote',{page:pdfSelection.page})}</span>
-       {'text' in pdfSelection&&<span className="pdf-selection-excerpt" title={pdfSelection.text.slice(0,320)}>{pdfSelectionPreview(pdfSelection.text)}</span>}
-       <button type="button" aria-label={'text' in pdfSelection?t('composer.removePdfText'):t('composer.removePdfRegion')} onClick={clearPdfSelection}><X size={12}/></button>
-      </span>
-     </div>}
-     <form className={'composer'+(draggingFiles&&activeDropZone==='conversation'?' is-drop-target':'')} onSubmit={send}>
-      <textarea
-       ref={composerInput}
-       aria-label={t('composer.aria')}
-       placeholder={composerPlaceholder}
-       value={input}
-       rows={1}
-       onChange={event=>setInput(event.target.value)}
-       onPaste={handleComposerPaste}
-       onCompositionStart={()=>{composerComposition.current.active=true}}
-       onCompositionEnd={()=>{composerComposition.current={active:false,endedAt:performance.now()}}}
-       onBlur={()=>{composerComposition.current.active=false}}
-       onKeyDown={handleComposerKeyDown}
-      />
-      <div className="composer-footer"><div className="composer-options"><button type="button" className="attach-button icon-button" aria-label={t('composer.attach')} title={t('composer.attach')} onClick={()=>chooseFiles('conversation')} disabled={busy||uploading||loadingCourse}><Paperclip size={18}/></button><EffortToggle value={preset} configs={presetConfigs} onChange={value=>{setPreset(value);setError('')}} disabled={busy||loadingCourse||!model}/>{uploading&&<span className="uploading-label">{t('app.adding')}</span>}</div><button type="button" className="continue-button" onClick={()=>void sendText('',[],'continue')} disabled={busy||!messages.some(message=>message.role==='assistant'&&message.text.trim())||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}>{t('composer.continue')}</button>{busy?<button type="button" className="send-button stop" aria-label={t('composer.stop')} onClick={stop} disabled={!turnId}><Square size={16}/></button>:<button className="send-button" type="submit" aria-label={t('composer.send')} disabled={(!input.trim()&&!pendingFiles.length)||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}><ArrowUp size={19}/></button>}</div></form>
-    </div></div>
-   </section>
-   <AnimatedSidebar open={Boolean(reading&&readerVisible)} width={actualPdfWidth+5} side="right" keepMounted={Boolean(reading)} frameRef={rightFrameRef}>{reading&&<><div className="studio-resizer right" role="separator" aria-label={t('topbar.resizeRight')} aria-orientation="vertical" aria-valuemin={360} aria-valuemax={Math.max(360,screenWidth-340)} aria-valuenow={actualPdfWidth} tabIndex={0} onPointerDown={e=>resizeStart(e,'right')} onPointerMove={resizeMove} onPointerUp={resizeEnd} onPointerCancel={resizeEnd} onKeyDown={e=>resizeKey(e,'right')} onDoubleClick={()=>setPdfWidth(600)}/><aside ref={rightPaneRef} className="studio-pdf" style={{width:actualPdfWidth}} data-drop-zone="conversation">
+     <div className="composer-area" ref={composerOverlay}><div className="composer-column">{showScrollToBottom&&<button type="button" className="conversation-bottom-button" aria-label={t('composer.scrollBottom')} title={t('composer.scrollBottom')} onPointerDown={event=>event.preventDefault()} onClick={scrollToBottom}><ArrowDown size={17}/></button>}{error&&<div className="app-error" role="alert"><span>{error}</span>{!threadId&&<button onClick={()=>void activateCourse(courseId)}>{t('app.retry')}</button>}<button aria-label={t('app.closeError')} onClick={()=>setError('')}>×</button></div>}
+      {!!pendingFiles.length&&<div className="pending-attachments">{pendingFiles.map(a=><span key={a.id}><FileText size={13}/>{a.name}<button type="button" aria-label={t('composer.removeAttachment',{name:a.name})} onClick={()=>removePendingFile(a)}><X size={12}/></button></span>)}</div>}
+      {pdfSelection&&<div className="pending-attachments">
+       <span className="pdf-selection-chip">
+        <FileText size={13}/>
+        <span className="pdf-selection-page">{'text' in pdfSelection?t('composer.pdfTextQuote',{page:pdfSelection.page}):t('composer.pdfRegionQuote',{page:pdfSelection.page})}</span>
+        {'text' in pdfSelection&&<span className="pdf-selection-excerpt" title={pdfSelection.text.slice(0,320)}>{pdfSelectionPreview(pdfSelection.text)}</span>}
+        <button type="button" aria-label={'text' in pdfSelection?t('composer.removePdfText'):t('composer.removePdfRegion')} onClick={clearPdfSelection}><X size={12}/></button>
+       </span>
+      </div>}
+      <form className={'composer'+(draggingFiles&&activeDropZone==='conversation'?' is-drop-target':'')} onSubmit={send}>
+       <textarea
+        ref={composerInput}
+        aria-label={t('composer.aria')}
+        placeholder={composerPlaceholder}
+        value={input}
+        rows={1}
+        onChange={event=>setInput(event.target.value)}
+        onPaste={handleComposerPaste}
+        onCompositionStart={()=>{composerComposition.current.active=true}}
+        onCompositionEnd={()=>{composerComposition.current={active:false,endedAt:performance.now()}}}
+        onBlur={()=>{composerComposition.current.active=false}}
+        onKeyDown={handleComposerKeyDown}
+       />
+       <div className="composer-footer"><div className="composer-options"><button type="button" className="attach-button icon-button" aria-label={t('composer.attach')} title={t('composer.attach')} onClick={()=>chooseFiles('conversation')} disabled={busy||uploading||loadingCourse}><Paperclip size={18}/></button><EffortToggle value={preset} configs={presetConfigs} onChange={value=>{setPreset(value);setError('')}} disabled={busy||loadingCourse||!model}/>{uploading&&<span className="uploading-label">{t('app.adding')}</span>}</div><button type="button" className="continue-button" onClick={()=>void sendText('',[],'continue')} disabled={busy||!messages.some(message=>message.role==='assistant'&&message.text.trim())||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}>{t('composer.continue')}</button>{busy?<button type="button" className="send-button stop" aria-label={t('composer.stop')} onClick={stop} disabled={!turnId}><Square size={16}/></button>:<button className="send-button" type="submit" aria-label={t('composer.send')} disabled={(!input.trim()&&!pendingFiles.length)||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}><ArrowUp size={19}/></button>}</div></form>
+     </div></div>
+    </section>
+   </main>
+  </div>
+  <AnimatedSidebar open={Boolean(reading&&readerVisible)} width={actualPdfWidth+5} side="right" keepMounted={Boolean(reading)} frameRef={rightFrameRef}>{reading&&<><div className="studio-resizer right" role="separator" aria-label={t('topbar.resizeRight')} aria-orientation="vertical" aria-valuemin={360} aria-valuemax={Math.max(360,screenWidth-340)} aria-valuenow={actualPdfWidth} tabIndex={0} onPointerDown={e=>resizeStart(e,'right')} onPointerMove={resizeMove} onPointerUp={resizeEnd} onPointerCancel={resizeEnd} onKeyDown={e=>resizeKey(e,'right')} onDoubleClick={()=>setPdfWidth(600)}/><aside ref={rightPaneRef} className="studio-pdf" style={{width:actualPdfWidth}} data-drop-zone="conversation">
     {reading.kind==='pdf'?(pdfReaderSource&&<CoursePdfReader key={courseId+':'+reading.source.id} annotationUpdates={pdfAnnotationUpdate?.courseId===courseId&&pdfAnnotationUpdate.sourceId===reading.source.id?pdfAnnotationUpdate:undefined} outlineUpdates={pdfOutlineUpdate?.courseId===courseId&&pdfOutlineUpdate.sourceId===reading.source.id?pdfOutlineUpdate:undefined} keyboardEnabled={readerVisible} courseId={courseId} source={pdfReaderSource} page={reading.page} onPageChange={onPdfPageChange} onClose={onCloseReader} onTextSelectionChange={capturePdfSelection} textSelectionReset={textSelectionReset} regionSelection={pdfSelection&&'region' in pdfSelection?pdfSelection:null} onRegionSelectionChange={capturePdfRegion} onFocusQuestion={onAskPdfSelection} onAskSelection={screenWidth<900&&pdfSelection?onAskPdfSelection:undefined}/>)
     :reading.kind==='markdown'?<MarkdownReader key={courseId+':md:'+reading.source.id} courseId={courseId} source={reading.source} revision={revision} onClose={onCloseReader} onOpenSource={onMessageSource} onAskAboutDocument={askAboutDocument}/>
     :reading.kind==='html'?<HtmlReader key={courseId+':html:'+reading.source.id} kind="file" courseId={courseId} source={reading.source} revision={revision} visible={readerVisible} onClose={onCloseReader} onAskAboutDocument={askAboutDocument}/>
     :<HtmlReader key={courseId+':canvas:'+reading.canvas.id+':'+(reading.itemId||'')} kind="canvas" canvas={reading.canvas} saved={Boolean(reading.savedCanvas)} onSave={reading.threadId&&reading.itemId?saveActiveCanvas:undefined} onReport={reading.savedCanvas?reportActiveCanvas:undefined} visible={readerVisible} onClose={onCloseReader} onAskAboutCanvas={askAboutCanvas}/>}
     {draggingFiles&&<div className={'zone-drop-overlay is-reader'+(activeDropZone==='conversation'?' is-active':'')} aria-hidden="true"><div className="zone-drop-card"><MessageSquarePlus size={24}/><strong>{t('drop.chatTitle')}</strong><span>{t('drop.chatDesc')}</span></div></div>}
    </aside></>}</AnimatedSidebar>
-  </main>
   {previewAttachment&&<div className="attachment-lightbox" role="dialog" aria-modal="true" aria-label={t('composer.previewAttachmentAria',{name:previewAttachment.name})} onClick={e=>{if(e.target===e.currentTarget)setPreviewAttachment(null)}}>
    <div className="attachment-lightbox-card">
     <div className="attachment-lightbox-head">

@@ -147,6 +147,18 @@ export class CodexBridge extends EventEmitter {
     if(await configUnchanged(verified.snapshot))return;
     this.invalidateRuntime('学习运行配置已变化，请重新打开课程。');throw Error('学习运行配置已变化，请重新打开课程。');
   }
+  async isRuntimePolicyCurrent(threadId){
+    if(threadId!=null){
+      const verified=this.isolated.get(threadId);
+      if(!verified)return false;
+      return configUnchanged(verified.snapshot);
+    }
+    if(!this.isolationPromise)return true;
+    try{
+      const isolation=await this.isolationPromise;
+      return configUnchanged(isolation.snapshot);
+    }catch{return false;}
+  }
   async verifyIsolation(threadId){
     let cursor=null,seen=new Set();
     do {const status=await this.request('mcpServerStatus/list',{threadId,limit:100,detail:'toolsAndAuthOnly',...(cursor?{cursor}:{})});

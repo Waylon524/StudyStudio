@@ -4,24 +4,22 @@ import Darwin
 
 private let appIdentifier = "com.waylon.studystudio"
 
-// A native overlay owns only the blank header and the real window controls.
-// Returning WebKit's hit-tested view keeps normal web controls in its responder chain.
+// A native overlay owns only the blank header for dragging and double-click zoom.
+// Real native traffic lights stay inside AppKit's NSTitlebarView above contentRoot,
+// and returning WebKit's hit-tested view keeps web header controls interactive.
 private final class UnifiedWindowChrome: NSView {
     weak var webView: WKWebView?
     var interactiveRects: [NSRect] = []
-    var standardButtons: [NSButton] = []
     var passAllWebContent = false
     var dragStarts = 0
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func menu(for event: NSEvent) -> NSMenu? { nil }
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden else { return nil }
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
-        for button in standardButtons where !button.isHidden && button.frame.contains(local) {
-            return button.hitTest(local) ?? button
-        }
         if passAllWebContent || interactiveRects.contains(where: { $0.contains(local) }) {
             guard let webView else { return nil }
             return webView.hitTest(convert(local, to: webView.superview)) ?? webView
@@ -42,12 +40,6 @@ private final class UnifiedWindowChrome: NSView {
             window.performDrag(with: event)
         }
     }
-}
-
-private struct StandardButtonPlacement {
-    let name: String
-    let button: NSButton
-    let kind: NSWindow.ButtonType
 }
 
 final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
@@ -72,9 +64,8 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var qaScreenshotWritten = false
     private var signalSources: [DispatchSourceSignal] = []
     private var chrome: UnifiedWindowChrome?
-    private var standardButtonPlacements: [StandardButtonPlacement] = []
-    private var chromeHeight: CGFloat = 58
-    private var fullScreenTransition = false
+    private var chromeHeight: CGFloat = 52
+    private var lastReportedInset: Int = -1
     private var settingsRequested = false
 
     private var servicePort: Int {
@@ -138,6 +129,12 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         webView.isInspectable = ProcessInfo.processInfo.environment["STUDY_NATIVE_INSPECT"] == "1"
 
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 950), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        let toolbar = NSToolbar(identifier: "StudyStudioUnifiedToolbar")
+        toolbar.allowsUserCustomization = false
+        toolbar.autosavesConfiguration = false
+        toolbar.displayMode = .iconOnly
+        window.toolbar = toolbar
+        window.toolbarStyle = .unified
         window.title = "Study Studio"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -169,7 +166,7 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
           const publish=()=>{
             queued=false;mark();
             const header=document.querySelector('.studio-topbar');
-            const height=Math.max(44,Math.min(96,header?.getBoundingClientRect().height||58));
+            const height=Math.max(44,Math.min(96,header?.getBoundingClientRect().height||52));
             const modal=!!document.querySelector(modalSelector);
             const rects=[];
             if(!modal){
@@ -219,58 +216,36 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         overlay.autoresizingMask = [.width, .minYMargin]
         frameView.addSubview(overlay, positioned: .above, relativeTo: nil)
         chrome = overlay
-        let names: [(String, NSWindow.ButtonType)] = [("close", .closeButton), ("minimize", .miniaturizeButton), ("fullscreen", .zoomButton)]
-        standardButtonPlacements = names.compactMap { name, kind in
-            guard let button = NSWindow.standardWindowButton(kind, for: window.styleMask) else { return nil }
-            button.target = window
-            if button.action == nil {
-                button.action = kind == .closeButton ? #selector(NSWindow.performClose(_:)) : kind == .miniaturizeButton ? #selector(NSWindow.performMiniaturize(_:)) : #selector(NSWindow.toggleFullScreen(_:))
-            }
-            return StandardButtonPlacement(name: name, button: button, kind: kind)
-        }
-        attachStandardButtons()
         layoutUnifiedChrome()
     }
 
-    private func attachStandardButtons() {
-        guard let chrome, !fullScreenTransition, !window.styleMask.contains(.fullScreen) else { return }
-        for placement in standardButtonPlacements where placement.button.superview !== chrome {
-            chrome.addSubview(placement.button)
-        }
-        syncOriginalWindowButtons()
-        chrome.standardButtons = standardButtonPlacements.map(\.button)
-        chrome.isHidden = false
-        layoutUnifiedChrome()
+    private func currentTrafficInset() -> Int {
+        guard !window.styleMask.contains(.fullScreen),
+              let zoom = window.standardWindowButton(.zoomButton),
+              !zoom.isHidden,
+              let themeFrame = contentRoot?.superview else { return 14 }
+        let rect = themeFrame.convert(zoom.bounds, from: zoom)
+        return max(78, Int(ceil(rect.maxX)) + 12)
     }
 
-    private func restoreStandardButtons() {
-        for placement in standardButtonPlacements {
-            window.standardWindowButton(placement.kind)?.isHidden = false
-        }
-        chrome?.isHidden = true
+    private func syncNativeWindowInset(force: Bool = false) {
+        let inset = currentTrafficInset()
+        guard force || inset != lastReportedInset else { return }
+        guard let webView, isLocal(webView.url), !webView.isLoading else { return }
+        lastReportedInset = inset
+        webView.evaluateJavaScript("document.documentElement.style.setProperty('--native-window-inset','\(inset)px');", completionHandler: nil)
     }
 
     private func layoutUnifiedChrome() {
         guard let chrome, let parent = chrome.superview else { return }
         chrome.frame = NSRect(x: 0, y: parent.bounds.height - chromeHeight, width: parent.bounds.width, height: chromeHeight)
-        guard !fullScreenTransition, !window.styleMask.contains(.fullScreen) else { return }
-        syncOriginalWindowButtons()
-        for (index, placement) in standardButtonPlacements.enumerated() where placement.button.superview === chrome {
-            let size = placement.button.frame.size
-            placement.button.frame.origin = NSPoint(x: 18 + CGFloat(index) * 20, y: (chromeHeight-size.height)/2)
-        }
+        chrome.isHidden = window.styleMask.contains(.fullScreen)
+        syncNativeWindowInset()
     }
 
-    private func syncOriginalWindowButtons() {
-        guard !fullScreenTransition, !window.styleMask.contains(.fullScreen) else { return }
-        for placement in standardButtonPlacements {
-            if let original = window.standardWindowButton(placement.kind), original !== placement.button, !original.isHidden { original.isHidden = true }
-        }
-    }
-
-    func windowDidBecomeKey(_ notification: Notification) { layoutUnifiedChrome(); chrome?.standardButtons.forEach { $0.needsDisplay = true } }
-    func windowDidResignKey(_ notification: Notification) { chrome?.standardButtons.forEach { $0.needsDisplay = true } }
-    func windowDidUpdate(_ notification: Notification) { syncOriginalWindowButtons() }
+    func windowDidBecomeKey(_ notification: Notification) { layoutUnifiedChrome() }
+    func windowDidResignKey(_ notification: Notification) { layoutUnifiedChrome() }
+    func windowDidUpdate(_ notification: Notification) { syncNativeWindowInset() }
 
     // This bridge accepts geometry only from the app's main document. No page
     // can use it to issue native commands or manufacture a mouse event.
@@ -296,25 +271,23 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     func windowDidResize(_ notification: Notification) { layoutUnifiedChrome() }
     func windowDidEndLiveResize(_ notification: Notification) { layoutUnifiedChrome() }
-    func windowWillEnterFullScreen(_ notification: Notification) {
-        fullScreenTransition = true
-        restoreStandardButtons()
-    }
-    func windowDidEnterFullScreen(_ notification: Notification) { fullScreenTransition = false; chrome?.isHidden = true }
-    func windowWillExitFullScreen(_ notification: Notification) { fullScreenTransition = true }
-    func windowDidExitFullScreen(_ notification: Notification) { fullScreenTransition = false; attachStandardButtons() }
-    func windowDidFailToEnterFullScreen(_ window: NSWindow) { fullScreenTransition = false; attachStandardButtons() }
-    func windowDidFailToExitFullScreen(_ window: NSWindow) { fullScreenTransition = false; chrome?.isHidden = true }
+    func windowWillEnterFullScreen(_ notification: Notification) { chrome?.isHidden = true }
+    func windowDidEnterFullScreen(_ notification: Notification) { chrome?.isHidden = true; syncNativeWindowInset(force: true) }
+    func windowWillExitFullScreen(_ notification: Notification) { syncNativeWindowInset(force: true) }
+    func windowDidExitFullScreen(_ notification: Notification) { layoutUnifiedChrome(); syncNativeWindowInset(force: true) }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { layoutUnifiedChrome(); syncNativeWindowInset(force: true) }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { chrome?.isHidden = true; syncNativeWindowInset(force: true) }
 
     private func windowChromeReport() -> [String: Any] {
         func rect(_ value: NSRect) -> [String: CGFloat] { ["x":value.minX,"y":value.minY,"width":value.width,"height":value.height] }
-        let buttons = standardButtonPlacements.map { placement -> [String: Any] in
-            guard placement.button.window === self.window else { return ["name":placement.name,"hidden":placement.button.isHidden,"nativeManaged":true] }
-            var location = webView.convert(placement.button.bounds, from: placement.button)
-            if !webView.isFlipped { location.origin.y = webView.bounds.height-location.maxY }
-            return ["name":placement.name,"rect":rect(location),"hidden":placement.button.isHidden,"inUnifiedHeader":placement.button.superview === chrome,"action":placement.button.action.map(NSStringFromSelector) ?? ""]
+        let kinds: [(String, NSWindow.ButtonType)] = [("close", .closeButton), ("minimize", .miniaturizeButton), ("fullscreen", .zoomButton)]
+        let buttons = kinds.compactMap { name, kind -> [String: Any]? in
+            guard let button = window.standardWindowButton(kind) else { return nil }
+            var location = webView.convert(button.bounds, from: button)
+            if !webView.isFlipped { location.origin.y = webView.bounds.height - location.maxY }
+            return ["name":name,"rect":rect(location),"hidden":button.isHidden,"nativeManaged":true,"action":button.action.map(NSStringFromSelector) ?? ""]
         }
-        return ["frame":rect(window.frame),"contentFrame":rect(window.contentView?.frame ?? .zero),"webViewFrame":rect(webView.frame),"trafficButtons":buttons,"fullscreen":window.styleMask.contains(.fullScreen),"dragRectCount":chrome?.interactiveRects.count ?? 0,"chromeHidden":chrome?.isHidden ?? true,"dragStarts":chrome?.dragStarts ?? 0]
+        return ["frame":rect(window.frame),"contentFrame":rect(window.contentView?.frame ?? .zero),"webViewFrame":rect(webView.frame),"trafficButtons":buttons,"fullscreen":window.styleMask.contains(.fullScreen),"dragRectCount":chrome?.interactiveRects.count ?? 0,"chromeHidden":chrome?.isHidden ?? true,"dragStarts":chrome?.dragStarts ?? 0,"trafficInset":currentTrafficInset()]
     }
 
     private func showLoading() {
@@ -548,6 +521,7 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard isLocal(webView.url) else { return }
         loadingView?.removeFromSuperview()
+        syncNativeWindowInset(force: true)
         deliverSettingsRequest()
         if argument("--qa-report") != nil && qaTimer == nil {
             qaTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.writeQAReport() }

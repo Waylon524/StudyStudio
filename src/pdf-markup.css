@@ -1,8 +1,8 @@
 .pdf-markup{flex:0 0 auto;min-width:0;color:#625d55}
 .pdf-markup-toolbar,.pdf-markup-inline-tools{display:flex;align-items:center;gap:1px}
 .pdf-markup-toolbar{padding:0 8px;border-inline:1px solid #e8e4dd}
-.pdf-markup-tool{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:29px;height:29px;padding:0;border:0;border-radius:5px;background:transparent;color:#6f695f}
-.pdf-markup-tool:hover:not(:disabled){background:#f2efea}.pdf-markup-tool[aria-pressed=true]{background:#eee7dd;color:#9b5339}
+.pdf-markup-tool{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:29px;height:29px;padding:0;border:0;border-radius:5px;background:transparent;color:#171717;box-shadow:none}
+.pdf-markup-tool:hover:not(:disabled){background:rgba(23,23,23,.06)}.pdf-markup-tool[aria-pressed=true],.pdf-markup-tool[aria-pressed=true]:hover:not(:disabled){background:transparent;color:var(--accent,#c8795c);border:0;box-shadow:none}.pdf-markup-tool:disabled,.pdf-markup-tool:disabled:hover{color:#9ca3af;opacity:1;background:transparent}
 .pdf-markup-tool:focus-visible,.pdf-markup select:focus-visible,.pdf-markup input:focus-visible,.pdf-markup-text-editor:focus-visible{outline:2px solid #c36b4e;outline-offset:1px}
 .pdf-markup-menu-trigger{display:none}
 .pdf-markup-tool-popover,.pdf-markup-inspector{position:absolute;right:8px;bottom:calc(100% + 8px);z-index:6;box-sizing:border-box;padding:8px;border:1px solid #e1dbd1;border-radius:9px;background:#fff;box-shadow:0 5px 20px #3e332019}

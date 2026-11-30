@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 // Verified against the installed CLI's `features list`. Native capabilities that
@@ -29,10 +30,19 @@ export const CLI_FEATURE_ARGS=Object.freeze([
 ]);
 const opaqueLayers=new Set(['mdm','enterpriseManaged','legacyManagedConfigTomlFromMdm']);
 
-export function configDependencies(read,cwd,home){
-  const paths=new Set([path.join(home,'config.toml')]);
-  for(let dir=path.resolve(cwd);;dir=path.dirname(dir)){
-    paths.add(path.join(dir,'.codex','config.toml'));
+export function configDependencies(read,cwd,home,{userHome=os.homedir()}={}){
+  const resolvedCwd=path.resolve(cwd),resolvedHome=path.resolve(home);
+  const userCodexConfig=userHome?path.join(path.resolve(userHome),'.codex','config.toml'):null;
+  const paths=new Set([path.join(resolvedHome,'config.toml')]);
+  for(let dir=resolvedCwd;;dir=path.dirname(dir)){
+    const candidate=path.join(dir,'.codex','config.toml');
+    // Study Studio isolates CODEX_HOME away from ~/.codex. Do not watch the
+    // user's personal ~/.codex/config.toml solely because course workspaces
+    // live under $HOME (e.g. ~/Documents/StudyStudio). Any layer actually
+    // reported by `config/read` is still added below.
+    if(candidate!==userCodexConfig||dir===resolvedCwd||path.dirname(candidate)===resolvedHome){
+      paths.add(candidate);
+    }
     if(path.dirname(dir)===dir)break;
   }
   const layers=[...(read.layers||[]),...Object.values(read.origins||{})];

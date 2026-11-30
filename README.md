@@ -31,14 +31,14 @@
 
 ### 核心特性
 
-- **按课程组织的学习空间**：每门课保留独立的资料目录、持续会话线程、阅读进度、专属向量头像与学习约定（`AGENTS.md`）。支持简体中文 / English 双语界面即时切换，以及课程归档与恢复。
+- **按课程组织的学习空间**：每门课保留独立的资料目录、持续会话线程、阅读进度、专属向量头像与学习约定（`AGENTS.md`）。支持简体中文 / English 双语界面即时切换、课程归档与恢复、macOS 原生统一标题栏全高分栏布局，以及**分区拖拽上传**（拖入对话区作为仅限本轮提问的临时附件，拖入侧边栏则归入课件或课程资料库）。
 - **多格式并排阅读与批注系统**：
-  - **PDF 课件阅读器（EmbedPDF + 本地 PDF.js 备用）**：支持全文检索、页面缩略图、框选文字或区域带页码引用提问，以及保留原件的带批注/自定义书签 PDF 导出。用户与 AI 助教均可添加文字、直线、矩形、椭圆标注，并支持 AI 后台一键重构 PDF 书签目录。
+  - **PDF 课件阅读器（EmbedPDF + 本地 PDF.js 备用）**：支持全文检索、页面缩略图、**书签实时筛选搜索与一键全部展开/折叠**、框选文字或区域带页码引用提问，以及保留原件的带批注/自定义书签 PDF 导出（兼容带数字签名的 PDF）。用户与 AI 助教均可添加文字、直线、矩形、椭圆标注，并支持 AI 后台一键重构 PDF 书签目录。
   - **Markdown 阅读器**：复用对话渲染内核，完整支持 KaTeX 公式、`\ce{}` 化学式、矢量化学结构式/方程式与可折叠目录。
   - **HTML 阅读器与隔离交互画布**：在受限离线沙箱 iframe 中运行；可将对话中的教学动画/交互画布一键在右侧展开、保存至练习区或导出独立 HTML。AI 也可在课程目录中安全创建或更新自己生成的 Markdown 笔记与交互页面（不会覆盖用户原件或系统文件）。
   - **按需读取，不盲传全文**：打开课件不会自动把整本 PDF 发给模型；AI 按需读取当前页文字与页面图像、图片或 EPUB 章节。
 - **原生交互练习与题库管理**：
-  - 支持 **判断题、选择题（单选/多选）、填空题、简答题（支持上传/粘贴多张图片作答）、闪卡（四档自评）** 五类组件，自动记录真实作答、提示/参考答案使用情况与 AI 点评。
+  - 支持 **判断题、选择题（单选/多选）、填空题、简答题（支持上传/粘贴多张图片作答）、闪卡（四档自评）** 五类组件，围绕新情境迁移、边界反例、变量扰动推断与错因诊断出题，自动记录真实作答、提示/参考答案使用情况与 AI 点评。
   - 点击「继续」会结合已保存的真实作答无缝衔接辅导，不向聊天记录暴露内部续写提示词。
   - 侧边栏学习区与「设置 → 练习与题库」支持按单元/知识点分类、AI 一键智能整理、编辑和删除；题目和交互画布内同样支持渲染化学结构式与方程式。
 - **化学与理工科专业能力**：
@@ -223,14 +223,14 @@ npm run dev:ui
 #### 隐私、安全与能力边界
 
 - **本地优先 ≠ 离线模型**：提问内容、AI 实际读取的资料片段/页面图像、作答提交与学习约定会发送到 Codex 所连接的模型服务；上传资料后的后台自动分类会发送有限文字与必要图像；生成课程头像会发送课程名称。PDF 渲染、原件存储与本地化学/计算渲染留在你的设备上。
-- **工具隔离与沙箱**：Agent 的文件工具严格限制在当前课程目录内；独立的 Codex 运行实例关闭任意命令行执行、原生直接改文件工具与外部插件，仅保留应用提供的受限 `study_*` 课程工具（含安全创建学习文档，禁止覆盖用户原件或系统文件）与公开联网搜索。交互画布与 HTML 阅读器均运行在隔离沙箱 iframe 中。
+- **工具隔离与沙箱**：Agent 的文件工具严格限制在当前课程目录内；独立的 Codex 运行实例使用隔离的 `CODEX_HOME`（不受本机 `~/.codex/config.toml` 变更影响，且在受监控配置变更或空闲重连时自动重新校验隔离状态），关闭任意命令行执行、原生直接改文件工具与外部插件，仅保留应用提供的受限 `study_*` 课程工具（含安全创建学习文档，禁止覆盖用户原件或系统文件）与公开联网搜索。交互画布与 HTML 阅读器均运行在隔离沙箱 iframe 中。
 - **能力限制**：模型讲解、自动评分与化学绘图仍可能出错，化学排版与电子记账校验不等于实验验证。单文件上传上限为 **100 MB**；整本 PDF / PPTX 一次文字提取上限为前 **100 页 / 100,000 字符**。暂不提供 OCR、语音转写、外部 LMS 登录或云同步。
 
 ### 测试验证与 GitHub 自动构建
 
 - **本地检查脚本**：仓库在 [`scripts/`](scripts/) 中提供了覆盖 i18n、模型策略、Markdown、画布、教学组件、练习管理、资料管理、PDF 目录、化学渲染与运行隔离的 `check-*.mjs` 验证脚本（部分脚本需要 Poppler、化学 Python 环境或真实 Codex 登录，请按改动范围运行）。
 - **GitHub Actions 自动构建与发布**：
-  - 每次推送符合 `v*` 格式的标签（如 `git tag v0.21.0 && git push origin v0.21.0`，且标签号与 `package.json` 及 `native/Info.plist` 一致）时，[Build & Release macOS App](.github/workflows/build-macos.yml) 会在 Apple Silicon (`macos-15`) Runner 上自动完成前端构建、离线测试、`Study Studio.app` 签名打包，并生成 `.dmg`、`.zip` 与 `SHA256SUMS.txt` 发布到 **GitHub Releases**。
+  - 每次推送符合 `v*` 格式的标签（如 `git tag v0.21.2 && git push origin v0.21.2`，且标签号与 `package.json` 及 `native/Info.plist` 一致）时，[Build & Release macOS App](.github/workflows/build-macos.yml) 会在 Apple Silicon (`macos-15`) Runner 上自动完成前端构建、离线测试、`Study Studio.app` 签名打包，并生成 `.dmg`、`.zip` 与 `SHA256SUMS.txt` 发布到 **GitHub Releases**。
   - 也可在 GitHub 仓库的 **Actions → Build & Release macOS App → Run workflow** 手动触发构建并下载产物（勾选 `publish_release` 还可直接发布/更新对应版本的 Release）。
 
 ---
@@ -252,14 +252,14 @@ npm run dev:ui
 
 ### Key Features
 
-- **Course-centric workspaces:** Each course keeps its own material directory, persistent conversation thread, reading position, custom vector avatar, and course instructions (`AGENTS.md`). Supports instant bilingual UI switching (Simplified Chinese / English) and course archiving/restoration.
+- **Course-centric workspaces:** Each course keeps its own material directory, persistent conversation thread, reading position, custom vector avatar, and course instructions (`AGENTS.md`). Supports instant bilingual UI switching (Simplified Chinese / English), course archiving/restoration, a native macOS unified toolbar with full-height split panes, and **zone-aware drag-and-drop uploads** (drop into chat for turn-scoped attachments without cluttering course files, or into the sidebar to add to courseware/materials).
 - **Multi-format side-by-side reader & annotations:**
-  - **PDF courseware reader (EmbedPDF + local PDF.js fallback):** Full-text search, page thumbnails, quoting selected text or regions with page numbers into chat, and exporting annotated copies with custom bookmarks without modifying originals. Both the learner and AI tutor can add text, line, rectangle, and ellipse annotations, plus background AI PDF bookmark regeneration.
+  - **PDF courseware reader (EmbedPDF + local PDF.js fallback):** Full-text search, page thumbnails, **real-time bookmark filtering and expand/collapse-all controls**, quoting selected text or regions with page numbers into chat, and exporting annotated copies with custom bookmarks without modifying originals (including signed PDFs). Both the learner and AI tutor can add text, line, rectangle, and ellipse annotations, plus background AI PDF bookmark regeneration.
   - **Markdown reader:** Shares the chat rendering engine with full KaTeX, `\ce{}`, native vector chemical structures/equations, and a collapsible document outline.
   - **HTML reader & sandboxed interactive canvases:** Runs in an isolated offline sandboxed iframe; chat canvases can be opened side-by-side, saved to the practice area, or downloaded as standalone HTML. The agent can also safely author/update its own Markdown study notes and interactive HTML pages inside the course workspace (never overwriting user originals or system files).
   - **On-demand material access:** Opening a file never dumps the entire document into the prompt; the agent inspects text, rendered PDF pages, images, or EPUB sections only when needed.
 - **Native interactive practice & question bank:**
-  - Supports **True/False, Multiple Choice (single/multi), Fill-in-the-Blank, Short Answer (with multi-image answer uploads/paste), and Flashcards (4-level self-rating)**. Saves actual submissions, hint/reveal usage, and tutor feedback.
+  - Supports **True/False, Multiple Choice (single/multi), Fill-in-the-Blank, Short Answer (with multi-image answer uploads/paste), and Flashcards (4-level self-rating)** targeting university-level transfer, boundary counterexamples, parameter perturbation, and error diagnosis. Saves actual submissions, hint/reveal usage, and tutor feedback.
   - Clicking **Continue** resumes tutoring using saved submissions without exposing internal continuation prompts in the chat transcript.
   - The Learning sidebar and **Settings → Practice & Questions** provide unit/knowledge-point categorization, AI one-click organization, editing, and deletion. Chemical structures and equations also render directly inside questions and interactive canvases.
 - **Chemistry & STEM tooling:**
@@ -440,14 +440,14 @@ Neither the packaged `.app` nor `npm ci` bundles Poppler or the chemistry Python
 #### Privacy, Security & Functional Limits
 
 - **Local-first ≠ offline model:** Questions, material excerpts/page images actually read, submissions, and learning instructions are sent to the model provider configured in Codex. Background import classification sends bounded text and necessary images; course avatar generation sends the course name. PDF display, file storage, and local chemistry/math rendering stay on your machine.
-- **Sandboxed tools & iframes:** File tools are strictly confined to the active course workspace. The isolated Codex process disables arbitrary shell commands, native direct file-editing tools, and external plugins, keeping only bounded `study_*` tools (including safe note/HTML creation without overwriting user originals or system files) and public web search. Interactive canvases and the HTML reader run inside restricted sandboxed iframes.
+- **Sandboxed tools & iframes:** File tools are strictly confined to the active course workspace. The isolated Codex process uses a dedicated `CODEX_HOME` (unaffected by changes to personal `~/.codex/config.toml`, with automatic isolation re-verification when watched config changes or after idle reconnects), disables arbitrary shell commands, native direct file-editing tools, and external plugins, keeping only bounded `study_*` tools (including safe note/HTML creation without overwriting user originals or system files) and public web search. Interactive canvases and the HTML reader run inside restricted sandboxed iframes.
 - **Limits:** Model explanations, grading, and diagrams can still contain mistakes; chemical layout/electron checks are not experimental validation. Individual uploads are capped at **100 MB**; whole-document PDF / PPTX text extraction reads at most the first **100 pages / 100,000 characters**. OCR, speech transcription, external LMS login, and cloud sync are not provided.
 
 ### Verification & GitHub Actions Releases
 
 - **Local checks:** Run targeted `node scripts/check-*.mjs` scripts covering i18n, model policy, Markdown, canvases, teaching UI, practice/material management, PDF outlines, chemistry rendering, and runtime isolation (some checks require Poppler, the chemistry Python venv, or a live Codex login).
 - **Automated GitHub macOS Builds & Releases:**
-  - Pushing any `v*` tag matching `package.json` and `native/Info.plist` (e.g. `git tag v0.21.0 && git push origin v0.21.0`) triggers [Build & Release macOS App](.github/workflows/build-macos.yml) on an Apple Silicon `macos-15` runner, runs offline checks, packages and verifies `Study Studio.app`, builds `.dmg` / `.zip` / `SHA256SUMS.txt`, uploads build artifacts, and publishes a **GitHub Release**.
+  - Pushing any `v*` tag matching `package.json` and `native/Info.plist` (e.g. `git tag v0.21.2 && git push origin v0.21.2`) triggers [Build & Release macOS App](.github/workflows/build-macos.yml) on an Apple Silicon `macos-15` runner, runs offline checks, packages and verifies `Study Studio.app`, builds `.dmg` / `.zip` / `SHA256SUMS.txt`, uploads build artifacts, and publishes a **GitHub Release**.
   - You can also trigger a build manually anytime via **Actions → Build & Release macOS App → Run workflow** (enable `publish_release` to publish/update the corresponding release).
 
 ---

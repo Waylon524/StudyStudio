@@ -25,6 +25,12 @@ type OutlineSyncState = {
   fallbackNeeded: boolean
   generation: PdfOutlineGenerationState
 }
+type DesiredOutline = {
+  version: number
+  hasCustom: boolean
+  customItems: PdfOutlineNode[] | null
+  signature: string
+}
 export type UseEmbedPdfOutlineResult = OutlineSyncState & {
   regenerate: () => Promise<void>
   dismissError: () => void
@@ -46,6 +52,18 @@ function normalizeGeneration(raw: unknown): PdfOutlineGenerationState {
     updatedAt: typeof value.updatedAt === 'string' ? value.updatedAt : null,
     error: typeof value.error === 'string' && value.error ? value.error : null,
   }
+}
+
+function clampOutlineNodes(nodes: readonly PdfOutlineNode[], pageCount: number): PdfOutlineNode[] {
+  const maxPage = Math.max(1, pageCount)
+  return nodes.map(node => {
+    const page = Math.max(1, Math.min(maxPage, Math.round(node.page || 1)))
+    const children =
+      Array.isArray(node.children) && node.children.length
+        ? clampOutlineNodes(node.children, maxPage)
+        : undefined
+    return children ? { title: node.title, page, children } : { title: node.title, page }
+  })
 }
 
 function outlineItemsToNodes(
@@ -95,7 +113,8 @@ export function useEmbedPdfOutline({
   const [pollTick, setPollTick] = useState(0)
   const originalSnapshotRef = useRef<PdfOutlineNode[] | null>(null)
   const appliedCustomRef = useRef(false)
-  const applyQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const desiredRef = useRef<DesiredOutline | null>(null)
+  const applyTriggerRef = useRef<(() => void) | null>(null)
   const dismissedErrorKeyRef = useRef<string | null>(null)
   const scopeKeyRef = useRef(`${courseId}:${sourceId}`)
   const revision = outlineUpdates?.sourceId === sourceId ? outlineUpdates.revision : 0
@@ -104,6 +123,7 @@ export function useEmbedPdfOutline({
     scopeKeyRef.current = `${courseId}:${sourceId}`
     originalSnapshotRef.current = null
     appliedCustomRef.current = false
+    desiredRef.current = null
     dismissedErrorKeyRef.current = null
     setPollTick(0)
     setState({
@@ -120,22 +140,180 @@ export function useEmbedPdfOutline({
     return () => window.clearTimeout(timer)
   }, [state.generation.status, pollTick])
 
+  // Apply the latest desired outline to the active EmbedPDF document.
+  // Scoped only to document/write readiness so poll ticks or SSE revisions never abort an
+  // in-progress delete/create batch midway through.
+  useEffect(() => {
+    if (!viewer || !readyForWrites) {
+      applyTriggerRef.current = null
+      return
+    }
+    let alive = true
+    const abort = new AbortController()
+    const currentScopeKey = `${courseId}:${sourceId}`
+    let running = false
+    let rerun = false
+
+    const publishSyncState = (hasCustom: boolean, customItems: PdfOutlineNode[] | null, fallbackNeeded: boolean) => {
+      if (!alive || scopeKeyRef.current !== currentScopeKey) return
+      setState(previous => ({
+        ...previous,
+        hasCustomOutline: hasCustom,
+        customItems,
+        fallbackNeeded,
+      }))
+    }
+
+    const drain = async () => {
+      if (running) return
+      running = true
+      try {
+        while (rerun && alive && !abort.signal.aborted && scopeKeyRef.current === currentScopeKey) {
+          rerun = false
+          const desired = desiredRef.current
+          if (!desired) break
+          const active = viewer.documents.getActive()
+          if (!active || active.status !== 'ready') break
+          const docId = active.id
+          const scope = viewer.forDocument(docId)
+          const outline = scope.tryGet(OutlineToken)
+          if (!outline) {
+            publishSyncState(desired.hasCustom, desired.customItems, desired.hasCustom)
+            break
+          }
+
+          try {
+            await outline.ensureLoaded({ signal: abort.signal })
+            if (!alive || abort.signal.aborted || scopeKeyRef.current !== currentScopeKey) return
+
+            if (originalSnapshotRef.current === null) {
+              originalSnapshotRef.current = outlineItemsToNodes(viewer, docId, outline.list())
+            }
+
+            if (!desired.hasCustom && !appliedCustomRef.current) {
+              publishSyncState(false, null, false)
+              continue
+            }
+
+            const targetItems = desired.hasCustom
+              ? desired.customItems || []
+              : originalSnapshotRef.current || []
+            const expectedItems = clampOutlineNodes(targetItems, active.pageCount)
+            const expectedSig = stableOutlineSignature(expectedItems)
+
+            if (!outline.canEdit()) {
+              publishSyncState(desired.hasCustom, desired.customItems, desired.hasCustom)
+              continue
+            }
+
+            const currentNodes = outlineItemsToNodes(viewer, docId, outline.list())
+            if (stableOutlineSignature(currentNodes) === expectedSig) {
+              appliedCustomRef.current = desired.hasCustom
+              publishSyncState(desired.hasCustom, desired.customItems, false)
+              continue
+            }
+
+            for (let pass = 0; pass < 2; pass += 1) {
+              const topLevel = outline.getChildren(null)
+              const refsToDelete = topLevel.length
+                ? topLevel.map(item => item.ref)
+                : outline.list().map(item => item.ref)
+              if (!refsToDelete.length) break
+              await outline.delete(refsToDelete, { signal: abort.signal })
+              if (!alive || abort.signal.aborted || scopeKeyRef.current !== currentScopeKey) return
+            }
+
+            let superseded = false
+            const createdParentsToExpand: OutlineItemRef[] = []
+            const insertNodes = async (
+              nodes: readonly PdfOutlineNode[],
+              parent: OutlineItemRef | null,
+              depth: number
+            ) => {
+              for (const node of nodes) {
+                if (!alive || abort.signal.aborted || scopeKeyRef.current !== currentScopeKey) return
+                if (desiredRef.current && desiredRef.current.version !== desired.version) {
+                  superseded = true
+                  rerun = true
+                  return
+                }
+                const clampedIndex = Math.max(0, Math.min(active.pageCount - 1, (node.page || 1) - 1))
+                const pageInfo = viewer.documents.getPage(clampedIndex, docId)
+                const target = pageInfo
+                  ? { kind: 'goto' as const, destination: { kind: 'fit' as const, page: pageInfo.ref } }
+                  : null
+                const { item } = await outline.create(
+                  { title: node.title, parent, target },
+                  { signal: abort.signal }
+                )
+                if (Array.isArray(node.children) && node.children.length) {
+                  await insertNodes(node.children, item.ref, depth + 1)
+                  if (superseded) return
+                  if (depth === 0) createdParentsToExpand.push(item.ref)
+                }
+              }
+            }
+
+            await insertNodes(expectedItems, null, 0)
+            if (!alive || abort.signal.aborted || scopeKeyRef.current !== currentScopeKey) return
+            if (superseded) continue
+
+            for (const ref of createdParentsToExpand) {
+              outline.expand(ref)
+            }
+            scope.tryGet(HistoryToken)?.clear()
+
+            const verifiedNodes = outlineItemsToNodes(viewer, docId, outline.list())
+            const verified = stableOutlineSignature(verifiedNodes) === expectedSig
+            if (verified) {
+              appliedCustomRef.current = desired.hasCustom
+              publishSyncState(desired.hasCustom, desired.customItems, false)
+            } else {
+              publishSyncState(desired.hasCustom, desired.customItems, desired.hasCustom)
+            }
+          } catch {
+            if (!alive || abort.signal.aborted || scopeKeyRef.current !== currentScopeKey) return
+            publishSyncState(desired.hasCustom, desired.customItems, desired.hasCustom)
+          }
+        }
+      } finally {
+        running = false
+        if (rerun && alive && !abort.signal.aborted && scopeKeyRef.current === currentScopeKey) {
+          void drain()
+        }
+      }
+    }
+
+    const trigger = () => {
+      rerun = true
+      void drain()
+    }
+    applyTriggerRef.current = trigger
+    const stopOpened = viewer.documents.onOpened(trigger)
+    if (desiredRef.current) trigger()
+
+    return () => {
+      alive = false
+      abort.abort()
+      stopOpened()
+      if (applyTriggerRef.current === trigger) applyTriggerRef.current = null
+    }
+  }, [viewer, courseId, sourceId, readyForWrites])
+
+  // Fetch the latest outline & generation status from the server, then wake the applier.
   useEffect(() => {
     if (!viewer || !readyForWrites) return
     let alive = true
     const abort = new AbortController()
     const currentScopeKey = `${courseId}:${sourceId}`
 
-    async function sync() {
-      const active = viewer!.documents.getActive()
-      if (!active || active.status !== 'ready') return
-      const docId = active.id
+    const sync = async () => {
       const response = await fetch(
         `/api/courses/${encodeURIComponent(courseId)}/pdf-outline?` +
           new URLSearchParams({ sourceId }),
         { signal: abort.signal }
       )
-      if (!response.ok || !alive) return
+      if (!response.ok || !alive || scopeKeyRef.current !== currentScopeKey) return
       const data = await response.json()
       if (!alive || scopeKeyRef.current !== currentScopeKey) return
 
@@ -150,120 +328,30 @@ export function useEmbedPdfOutline({
         generation = { ...generation, error: null }
       }
 
-      const applyTask = applyQueueRef.current
-        .catch(() => {})
-        .then(async () => {
-          if (!alive || abort.signal.aborted || scopeKeyRef.current !== currentScopeKey) return
-          const scope = viewer!.forDocument(docId)
-          const outline = scope.tryGet(OutlineToken)
-          if (!outline) {
-            if (alive) {
-              setState({
-                hasCustomOutline: hasCustom,
-                customItems,
-                fallbackNeeded: hasCustom,
-                generation,
-              })
-            }
-            return
-          }
-          await outline.ensureLoaded({ signal: abort.signal })
-          if (!alive || abort.signal.aborted) return
+      const nextSignature = hasCustom && customItems ? stableOutlineSignature(customItems) : ''
+      const previousDesired = desiredRef.current
+      const outlineChanged =
+        !previousDesired ||
+        previousDesired.hasCustom !== hasCustom ||
+        previousDesired.signature !== nextSignature
 
-          if (originalSnapshotRef.current === null) {
-            originalSnapshotRef.current = outlineItemsToNodes(viewer!, docId, outline.list())
-          }
+      desiredRef.current = {
+        version: (previousDesired?.version ?? 0) + (outlineChanged ? 1 : 0),
+        hasCustom,
+        customItems,
+        signature: nextSignature,
+      }
 
-          if (!hasCustom && !appliedCustomRef.current) {
-            if (alive) {
-              setState({
-                hasCustomOutline: false,
-                customItems: null,
-                fallbackNeeded: false,
-                generation,
-              })
-            }
-            return
-          }
+      // Publish generation state immediately so polling stops as soon as generation finishes,
+      // rather than waiting for EmbedPDF outline writes to finish.
+      setState(previous => ({
+        hasCustomOutline: hasCustom,
+        customItems,
+        fallbackNeeded: hasCustom ? previous.fallbackNeeded : false,
+        generation,
+      }))
 
-          const targetItems = hasCustom ? customItems! : originalSnapshotRef.current || []
-          if (!outline.canEdit()) {
-            if (alive) {
-              setState({
-                hasCustomOutline: hasCustom,
-                customItems,
-                fallbackNeeded: hasCustom,
-                generation,
-              })
-            }
-            return
-          }
-
-          const currentNodes = outlineItemsToNodes(viewer!, docId, outline.list())
-          if (stableOutlineSignature(currentNodes) === stableOutlineSignature(targetItems)) {
-            appliedCustomRef.current = hasCustom
-            if (alive) {
-              setState({
-                hasCustomOutline: hasCustom,
-                customItems,
-                fallbackNeeded: false,
-                generation,
-              })
-            }
-            return
-          }
-
-          const topLevel = outline.getChildren(null)
-          if (topLevel.length) {
-            await outline.delete(
-              topLevel.map(item => item.ref),
-              { signal: abort.signal }
-            )
-          }
-          if (!alive || abort.signal.aborted) return
-
-          const createdParentsToExpand: OutlineItemRef[] = []
-          const insertNodes = async (
-            nodes: readonly PdfOutlineNode[],
-            parent: OutlineItemRef | null,
-            depth: number
-          ) => {
-            for (const node of nodes) {
-              if (!alive || abort.signal.aborted) return
-              const clampedIndex = Math.max(0, Math.min(active.pageCount - 1, (node.page || 1) - 1))
-              const pageInfo = viewer!.documents.getPage(clampedIndex, docId)
-              const target = pageInfo
-                ? { kind: 'goto' as const, destination: { kind: 'fit' as const, page: pageInfo.ref } }
-                : null
-              const { item } = await outline.create(
-                { title: node.title, parent, target },
-                { signal: abort.signal }
-              )
-              if (Array.isArray(node.children) && node.children.length) {
-                await insertNodes(node.children, item.ref, depth + 1)
-                if (depth === 0) createdParentsToExpand.push(item.ref)
-              }
-            }
-          }
-
-          await insertNodes(targetItems, null, 0)
-          if (!alive || abort.signal.aborted) return
-          for (const ref of createdParentsToExpand) {
-            outline.expand(ref)
-          }
-          scope.tryGet(HistoryToken)?.clear()
-          appliedCustomRef.current = hasCustom
-          if (alive) {
-            setState({
-              hasCustomOutline: hasCustom,
-              customItems,
-              fallbackNeeded: false,
-              generation,
-            })
-          }
-        })
-      applyQueueRef.current = applyTask
-      await applyTask
+      applyTriggerRef.current?.()
     }
 
     const run = () => {
