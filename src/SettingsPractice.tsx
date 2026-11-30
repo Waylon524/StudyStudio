@@ -5,6 +5,7 @@ import {
   BookOpen,
   Check,
   CheckSquare,
+  Download,
   FolderPlus,
   Layers,
   ListChecks,
@@ -17,6 +18,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
+import { evaluateQuestionReview, exportAnkiTsv, exportPracticeMarkdown } from '../shared/practice-review.mjs'
 import { CourseAvatar } from './CourseAvatar'
 import type { ManagedCourse } from './settings-types'
 import type { PracticeCategory, StudyAttempt, StudyQuestion, StudyType } from './study-types'
@@ -25,7 +27,7 @@ import { categoryKey } from '../shared/study-schema.mjs'
 import { useI18n } from './i18n'
 
 type TypeFilter = 'all' | StudyType
-type StatusFilter = 'all' | 'unanswered' | 'answered' | 'uncategorized'
+type StatusFilter = 'all' | 'mistakes' | 'unanswered' | 'answered' | 'uncategorized'
 
 type Props = {
   courses: ManagedCourse[]
@@ -275,6 +277,7 @@ export function SettingsPractice({
         return false
       }
       const attempt = latestFor(item, attempts)
+      if (statusFilter === 'mistakes' && !evaluateQuestionReview(item, attempts).isMistake) return false
       if (statusFilter === 'unanswered' && attempt) return false
       if (statusFilter === 'answered' && !attempt) return false
       if (statusFilter === 'uncategorized' && hasCat) return false
@@ -641,6 +644,38 @@ export function SettingsPractice({
         <div className="sm-upload-actions">
           <button
             type="button"
+            className="settings-btn-secondary"
+            disabled={loading || !visibleItems.length}
+            title={t('deck.exportAnki')}
+            onClick={() => {
+              const target = selectedIds.size ? visibleItems.filter(i => i.id && selectedIds.has(i.id)) : visibleItems
+              const courseTitle = courseDisplayName(courses.find(c => c.id === selectedCourseId))
+              const safe = (courseTitle || 'study-studio').replace(/[\/\\:*?"<>|]/g, ' ').trim() || 'study-studio'
+              const blob = new Blob([exportAnkiTsv(target, { courseName: courseTitle, locale })], { type: 'text/tab-separated-values;charset=utf-8' })
+              const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = `${safe}-anki.tsv`; document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000)
+            }}
+          >
+            <Download size={13} />
+            {t('sp.exportAnkiBtn')}
+          </button>
+          <button
+            type="button"
+            className="settings-btn-secondary"
+            disabled={loading || !visibleItems.length}
+            title={t('deck.exportMdWithAnswers')}
+            onClick={() => {
+              const target = selectedIds.size ? visibleItems.filter(i => i.id && selectedIds.has(i.id)) : visibleItems
+              const courseTitle = courseDisplayName(courses.find(c => c.id === selectedCourseId))
+              const safe = (courseTitle || 'study-studio').replace(/[\/\\:*?"<>|]/g, ' ').trim() || 'study-studio'
+              const blob = new Blob([exportPracticeMarkdown(target, { courseName: courseTitle, includeAnswers: true, locale })], { type: 'text/markdown;charset=utf-8' })
+              const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = `${safe}-review.md`; document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000)
+            }}
+          >
+            <Download size={13} />
+            {t('sp.exportMdBtn')}
+          </button>
+          <button
+            type="button"
             className="settings-btn-accent"
             disabled={!!busyKey || loading || !items.length}
             onClick={() => void runOrganize('smart')}
@@ -729,6 +764,7 @@ export function SettingsPractice({
           onChange={event => setStatusFilter(event.target.value as StatusFilter)}
         >
           <option value="all">{t('sp.statusAll')}</option>
+          <option value="mistakes">{t('practice.filter.mistakes')}</option>
           <option value="unanswered">{t('sp.statusUnanswered')}</option>
           <option value="answered">{t('sp.statusAnswered')}</option>
           <option value="uncategorized">{t('sp.statusUncategorized')}</option>

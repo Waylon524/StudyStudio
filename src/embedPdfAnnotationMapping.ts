@@ -5,8 +5,8 @@ import type {PdfAnnotation,PdfMarkupColor} from '../shared/pdf-markup.mjs'
 export type StoredPdfAnnotation=PdfAnnotation&{author?:'agent';embedPdf?:{version:3;annotation:Record<string,unknown>}}
 export type PdfPageGeometry={ref:PageRef;index:number;width:number;height:number;rotation:number}
 export const pdfAnnotationFont = {key:'NotoSansSC',familyName:'Noto Sans SC',url:'/embedpdf-fonts/NotoSansSC-Regular.otf'}
-export const EMBED_PDF_EDITABLE_KINDS=['free-text','square','circle','line'] as const
-const fields=['subtype','rect','box','linePoints','contents','intent','fontFamily','fontSize','fontColor','textAlign','verticalAlign','richText','color','strokeWidth','opacity','rotation','borderStyle','dashArray','interiorColor','lineEnding','lineEndings','cloudyIntensity','calloutLine'] as const
+export const EMBED_PDF_EDITABLE_KINDS=['free-text','square','circle','line','highlight','underline'] as const
+const fields=['subtype','rect','box','linePoints','quadPoints','blendMode','contents','intent','fontFamily','fontSize','fontColor','textAlign','verticalAlign','richText','color','strokeWidth','opacity','rotation','borderStyle','dashArray','interiorColor','lineEnding','lineEndings','cloudyIntensity','calloutLine'] as const
 const colors:Record<PdfMarkupColor,string>={black:'#171717',red:'#d52d29',blue:'#245cdb',yellow:'#e9b818',green:'#27863c',white:'#ffffff'}
 const bounded=(value:number,min=0,max=1)=>Math.max(min,Math.min(max,value))
 export const supportedEmbedAnnotation=(annotation:Annotation)=>EMBED_PDF_EDITABLE_KINDS.some(kind=>kind===annotation.subtype)
@@ -37,6 +37,10 @@ function legacyDraft(record:StoredPdfAnnotation,g:PdfPageGeometry):AnnotationDra
  }
  const end=toPoint(record.endX,record.endY,g),rect={x:Math.min(start.x,end.x),y:Math.min(start.y,end.y),width:Math.abs(end.x-start.x),height:Math.abs(end.y-start.y)}
  if(record.kind==='line')return {subtype:'line',linePoints:{start,end},color,strokeWidth:record.strokeWidth,rect}
+ if(record.kind==='highlight'||record.kind==='underline'){
+  const quad={upperLeft:{x:rect.x,y:rect.y},upperRight:{x:rect.x+rect.width,y:rect.y},lowerLeft:{x:rect.x,y:rect.y+rect.height},lowerRight:{x:rect.x+rect.width,y:rect.y+rect.height}}
+  return {subtype:record.kind,quadPoints:[quad],rect,color,opacity:record.kind==='highlight'?0.4:1,...(record.text?{contents:record.text}:{})}
+ }
  return {subtype:record.kind==='rectangle'?'square':'circle',rect,color,strokeWidth:record.strokeWidth,interiorColor:null}
 }
 /** Build a complete, SDK-owned transfer DTO; no engine refs or scripts come from disk. */
@@ -55,9 +59,10 @@ export function embedToStoredAnnotation(annotation:Annotation,g:PdfPageGeometry,
  const a=annotation.subtype==='line'?raw.linePoints.start:{x:rect.x,y:rect.y},b=annotation.subtype==='line'?raw.linePoints.end:{x:rect.x+rect.width,y:rect.y+rect.height}
  const start=fromPoint(a.x,a.y,g),end=fromPoint(b.x,b.y,g),base={id,...start,color:nearestColor(annotation.subtype==='free-text'?raw.fontColor:raw.color),...(previous?.author?{author:previous.author}:{}),embedPdf:{version:3 as const,annotation:nativeAnnotationFields(annotation)}}
  if(annotation.subtype==='free-text')return {...base,kind:'text',text:(annotation.contents||'').slice(0,4000),fontSize:bounded(raw.fontSize||12,8,96)}
- const kind=annotation.subtype==='line'?'line':annotation.subtype==='square'?'rectangle':'ellipse'
+ const kind=annotation.subtype==='line'?'line':annotation.subtype==='square'?'rectangle':annotation.subtype==='highlight'?'highlight':annotation.subtype==='underline'?'underline':'ellipse'
  if(kind!=='line'){base.x=Math.min(start.x,end.x);base.y=Math.min(start.y,end.y);end.x=Math.max(start.x,end.x);end.y=Math.max(start.y,end.y)}
  if(end.x===base.x&&(kind!=='line'||end.y===base.y))end.x=base.x<1?base.x+1e-6:base.x-1e-6
  if(end.y===base.y&&kind!=='line')end.y=base.y<1?base.y+1e-6:base.y-1e-6
- return {...base,kind,endX:end.x,endY:end.y,strokeWidth:bounded(raw.strokeWidth||1,1,16)}
+ const markupText=(kind==='highlight'||kind==='underline')&&typeof annotation.contents==='string'&&annotation.contents.trim()?{text:annotation.contents.trim().slice(0,4000)}:{}
+ return {...base,kind,endX:end.x,endY:end.y,strokeWidth:bounded(raw.strokeWidth||2,1,16),...markupText}
 }

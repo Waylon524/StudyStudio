@@ -1,0 +1,92 @@
+.doc-reader-badge.is-practice{background:#f7ece7;color:#c8795c}
+.practice-deck-controls{
+ display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+ padding:10px 14px;border-bottom:1px solid #ece8e0;background:#faf9f6;flex-shrink:0;
+}
+.practice-deck-modes{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.practice-deck-modes button{
+ display:inline-flex;align-items:center;gap:5px;border:1px solid transparent;
+ border-radius:7px;background:transparent;color:#736d64;font-size:12px;font-weight:500;
+ padding:4px 9px;cursor:pointer;line-height:1.45;
+}
+.practice-deck-modes button:hover{background:#efece6;color:#2c2925}
+.practice-deck-modes button.is-active{
+ background:#fff;color:#262420;border-color:#e2ddd4;
+ box-shadow:0 1px 2px rgba(28,24,18,.06);
+}
+.practice-deck-modes button small{
+ font-size:10.5px;color:#8c867d;background:#ece8e0;border-radius:999px;
+ padding:0 6px;line-height:1.5;font-variant-numeric:tabular-nums;
+}
+.practice-deck-modes button.is-active small{background:#f5ebe5;color:#b46346}
+.practice-deck-unit{
+ border:1px solid #e1dcd3;border-radius:7px;background:#fff;color:#45413b;
+ font-size:12px;padding:4px 8px;max-width:210px;
+}
+.practice-deck-stage{
+ flex:1;min-height:0;overflow:auto;padding:20px 22px 28px;background:#f5f3ef;
+}
+.practice-deck-card-wrap{max-width:720px;margin:0 auto}
+.practice-deck-meta{
+ display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;
+}
+.practice-deck-counter{
+ font-size:12px;font-weight:600;color:#4d4841;font-variant-numeric:tabular-nums;
+}
+.practice-deck-topic{
+ font-size:11.5px;color:#7d776e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+ max-width:340px;
+}
+.practice-deck-badge{
+ margin-left:auto;font-size:10.5px;font-weight:550;padding:2px 8px;border-radius:999px;
+ border:1px solid #e4dfd7;background:#fff;color:#746e66;
+}
+.practice-deck-badge.is-mastered{background:#eef7f1;color:#38714e;border-color:#cde5d5}
+.practice-deck-badge.is-needs_review{background:#fdf1ef;color:#b84c3a;border-color:#f0cfc9}
+.practice-deck-badge.is-assisted{background:#fcf5ea;color:#9a6734;border-color:#ecdbc0}
+.practice-deck-badge.is-self_assessed{background:#f2f0fa;color:#625597;border-color:#dcd6f0}
+.practice-deck-badge.is-pending{background:#f5f3ef;color:#7c756c;border-color:#e2ddd4}
+.practice-deck-progress{
+ height:3px;border-radius:999px;background:#e5e1d9;overflow:hidden;margin-bottom:14px;
+}
+.practice-deck-progress>div{
+ height:100%;background:#c8795c;border-radius:999px;transition:width .2s ease;
+}
+.practice-deck-nav{
+ display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:14px;
+}
+.practice-deck-nav button{
+ display:inline-flex;align-items:center;gap:5px;border:1px solid #dfd9cf;
+ border-radius:8px;background:#fff;color:#45413b;font-size:12.5px;font-weight:500;
+ padding:7px 12px;cursor:pointer;
+}
+.practice-deck-nav button:hover:not(:disabled){background:#f5f2ec;border-color:#cfc8bc}
+.practice-deck-nav button.is-primary{background:#2d2b28;border-color:#2d2b28;color:#fff}
+.practice-deck-nav button.is-primary:hover:not(:disabled){background:#1f1d1b}
+.practice-deck-session-stat{font-size:11.5px;color:#878178;text-align:center}
+.practice-deck-empty{
+ max-width:380px;margin:10vh auto 0;text-align:center;
+ padding:28px 20px;border-radius:14px;background:#fff;border:1px dashed #e2ddd4;
+}
+.practice-deck-empty-icon{
+ width:44px;height:44px;margin:0 auto 12px;border-radius:12px;display:grid;place-items:center;
+ background:#f9f3ef;color:#c8795c;border:1px solid #eedad0;
+}
+.practice-deck-empty h3{margin:0 0 6px;font-size:15px;font-weight:600;color:#2b2925}
+.practice-deck-empty p{margin:0 0 14px;font-size:12.5px;line-height:1.65;color:#7f7970}
+.practice-deck-switch-btn{
+ border:1px solid #dfd9cf;background:#faf8f5;color:#3d3933;border-radius:8px;
+ padding:7px 14px;font-size:12.5px;font-weight:500;cursor:pointer;
+}
+.practice-deck-switch-btn:hover{background:#f0ece5}
+.practice-export-wrap{position:relative}
+.practice-export-menu{
+ position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:190px;
+ padding:5px;border-radius:10px;border:1px solid #e3dfd7;background:#fff;
+ box-shadow:0 8px 28px rgba(28,24,18,.12);display:flex;flex-direction:column;gap:2px;
+}
+.practice-export-menu button{
+ display:flex;align-items:center;gap:8px;border:0;border-radius:7px;background:transparent;
+ color:#44403a;font-size:12px;padding:7px 9px;text-align:left;cursor:pointer;white-space:nowrap;
+}
+.practice-export-menu button:hover{background:#f3f0ea;color:#23211e}

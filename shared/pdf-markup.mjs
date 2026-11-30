@@ -1,13 +1,14 @@
 export const PDF_MARKUP_COLORS = Object.freeze(['black', 'red', 'blue', 'yellow', 'green', 'white']);
 export const MAX_PDF_ANNOTATION_TEXT = 4000;
 
-const shapeKinds = new Set(['line', 'rectangle', 'ellipse']);
+const shapeKinds = new Set(['line', 'rectangle', 'ellipse', 'highlight', 'underline']);
+const markupKinds = new Set(['highlight', 'underline']);
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const inRange = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
 
-const embedPdfSubtypes = Object.freeze({text:'free-text', line:'line', rectangle:'square', ellipse:'circle'});
+const embedPdfSubtypes = Object.freeze({text:'free-text', line:'line', rectangle:'square', ellipse:'circle', highlight:'highlight', underline:'underline'});
 const embedPdfFields = new Set([
-  'subtype', 'rect', 'box', 'start', 'end', 'points', 'linePoints', 'contents', 'intent',
+  'subtype', 'rect', 'box', 'start', 'end', 'points', 'linePoints', 'quadPoints', 'blendMode', 'contents', 'intent',
   'fontFamily', 'fontSize', 'fontColor', 'textAlign', 'verticalAlign', 'richText',
   'color', 'strokeWidth', 'opacity', 'rotation', 'borderStyle', 'dashArray',
   'interiorColor', 'lineEnding', 'lineEndings', 'cloudyIntensity', 'calloutLine',
@@ -60,7 +61,10 @@ export function checkedPdfAnnotation(value) {
   if (!shapeKinds.has(kind) || !hasSize || !inRange(endX, 0, 1) || !inRange(endY, 0, 1) || !inRange(strokeWidth, 1, 16)) {
     throw new TypeError('图形种类、尺寸或线宽无效。');
   }
-  return {id, kind, x, y, endX, endY, color, strokeWidth, ...attribution, ...editor};
+  const extraText = markupKinds.has(kind) && typeof value.text === 'string' && value.text.length <= MAX_PDF_ANNOTATION_TEXT && !value.text.includes('\0')
+    ? {text: value.text}
+    : {};
+  return {id, kind, x, y, endX, endY, color, strokeWidth, ...extraText, ...attribution, ...editor};
 }
 
 /** A rectangle in displayed PDF page fractions, with an upper-left origin. */

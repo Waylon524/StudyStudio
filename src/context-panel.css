@@ -584,5 +584,45 @@
 .course-context-panel .study-history li{flex-wrap:wrap;gap:5px 10px}
 .course-context-panel .study-history li>time{width:100%}
 
+.context-search-wrap{display:flex;flex-direction:column;gap:5px;margin:0 0 10px}
+.context-search-wrap .context-search-box{margin:0}
+.context-search-mode{
+ display:grid;grid-template-columns:1fr 1fr;gap:3px;padding:2px;
+ background:var(--cp-rail);border-radius:8px;
+}
+.context-search-mode button{
+ border:0;border-radius:6px;background:transparent;color:var(--cp-muted);
+ font-size:11px;font-weight:500;padding:3px 6px;cursor:pointer;
+ transition:background .12s,color .12s;
+}
+.context-search-mode button.is-active{
+ background:var(--cp-surface);color:var(--cp-ink);
+ box-shadow:0 1px 2px rgba(28,24,18,.08);
+}
+.context-fulltext-results{display:flex;flex-direction:column;gap:6px}
+.context-fulltext-card{
+ width:100%;display:flex;flex-direction:column;gap:5px;
+ padding:8px 9px;border:1px solid #e6e2da;border-radius:10px;
+ background:var(--cp-surface);text-align:left;cursor:pointer;
+ transition:border-color .13s,background .13s,box-shadow .13s;
+}
+.context-fulltext-card:hover{border-color:var(--cp-accent-border);background:#fffdfb;box-shadow:0 2px 6px rgba(200,121,92,.08)}
+.context-fulltext-head{display:flex;align-items:center;gap:6px;min-width:0}
+.context-fulltext-head .context-document-icon{width:22px;height:22px;border-radius:6px}
+.context-fulltext-head strong{
+ flex:1;min-width:0;font-size:12px;font-weight:550;color:var(--cp-ink);
+ overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.context-fulltext-page{
+ flex-shrink:0;font-size:10.5px;font-weight:600;color:var(--cp-accent);
+ background:var(--cp-accent-soft);border:1px solid var(--cp-accent-border);
+ border-radius:999px;padding:1px 6px;font-variant-numeric:tabular-nums;
+}
+.context-fulltext-snippet{
+ margin:0;font-size:11.5px;line-height:1.55;color:var(--cp-muted);
+ display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;
+}
+.context-filter-empty-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:8px}
+
 @media(hover:none){.context-source-more{opacity:1}}
 @media(prefers-reduced-motion:reduce){.course-context-panel *{scroll-behavior:auto!important;transition:none!important}}

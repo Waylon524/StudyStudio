@@ -9,3 +9,30 @@
 .course-context-panel .context-source-name strong{font-size:13px;color:#4d6658}.course-context-panel .context-source-text,.course-context-panel .context-source-text .markdown{font-size:13px!important;color:#4a6053}.course-context-panel .context-panel-header [role=tab]{font-size:14px}.course-context-panel .context-memory-content,.course-context-panel .context-memory-content .markdown{font-size:13px!important;color:#4a6053}
 
 .composer-options{gap:7px;flex:1;flex-wrap:wrap}.effort-control{display:inline-flex;align-items:center;flex-shrink:0;white-space:nowrap;padding:2px;gap:1px;border:1px solid #e7eee7;border-radius:7px;background:#f7faf6}.effort-control button{border:0;border-radius:4px;background:transparent;color:#899887;font-size:11.5px;line-height:1.5;padding:4px 8px;cursor:pointer;white-space:nowrap}.effort-control button[aria-checked=true]{background:#e7f0e3;color:#64845b}.effort-control button:disabled{cursor:default;opacity:.5}.effort-control button:focus-visible{outline:2px solid #9bb692;outline-offset:1px}.composer-footer>.send-button{flex-shrink:0}.composer-options .uploading-label{flex-basis:100%;font-size:11px}@media(max-width:380px){.composer-options{gap:5px}.effort-control button{font-size:11px;padding:4px 6px}.composer .attach-button{padding:5px}}
+
+.message-actions{display:flex;align-items:center;gap:6px;margin-top:8px;opacity:0;transition:opacity .15s ease;flex-wrap:wrap}
+.message.assistant:hover .message-actions,.message.assistant:focus-within .message-actions,.message-actions.is-visible{opacity:1}
+.message-action-btn{display:inline-flex;align-items:center;gap:4px;border:1px solid transparent;border-radius:6px;background:transparent;color:#837e76;font-size:11.5px;line-height:1.4;padding:3px 7px;cursor:pointer}
+.message-action-btn:hover:not(:disabled){background:#f3f1ec;border-color:#e5e1d9;color:#35322d}
+.message-action-btn.is-saved{background:#f1f7f3;border-color:#d4e6da;color:#3d7653}
+.message-action-btn.is-saved:hover{background:#e5f2ea;color:#2b5d3f}
+.message-action-error{font-size:11px;color:#b4513d}
+.message.is-search-match{border-radius:12px;background:#fffbf0;box-shadow:0 0 0 4px #fffbf0;transition:background .15s,box-shadow .15s}
+.message.is-search-current{background:#fff4d8;box-shadow:0 0 0 5px #fff4d8,0 0 0 6.5px #e6bc6a}
+.chat-search-bar{position:absolute;top:10px;right:16px;z-index:16;display:flex;align-items:center;gap:6px;padding:6px 8px 6px 10px;background:#fff;border:1px solid #e1ddd5;border-radius:10px;box-shadow:0 6px 24px rgba(28,24,18,.1);max-width:calc(100% - 32px)}
+.chat-search-bar svg{color:#8c877f;flex-shrink:0}
+.chat-search-bar input{border:0;background:transparent;font-size:12.5px;color:#292723;width:190px;min-width:80px;outline:none}
+.chat-search-bar input::placeholder{color:#9f9a92}
+.chat-search-count{font-size:11px;color:#857f76;font-variant-numeric:tabular-nums;white-space:nowrap;padding:0 2px}
+.chat-search-bar button{width:24px;height:24px;border:0;border-radius:6px;background:transparent;color:#68635b;display:grid;place-items:center;padding:0;cursor:pointer;flex-shrink:0}
+.chat-search-bar button:hover:not(:disabled){background:#f1efe9;color:#252320}
+.chat-search-bar button:disabled{opacity:.35;cursor:default}
+.study-mode-switcher{display:inline-flex;align-items:center;padding:2px;gap:1px;border-radius:8px;background:#f4f2ee;flex-shrink:0}
+.study-mode-switcher button{border:0;border-radius:6px;background:transparent;color:#837e76;font-size:11.5px;line-height:1.45;padding:3px 8px;cursor:pointer;white-space:nowrap;transition:background .12s,color .12s}
+.study-mode-switcher button:hover:not(:disabled){color:#383530}
+.study-mode-switcher button[aria-checked=true]{background:#fff;color:#2b2926;font-weight:500;box-shadow:0 1px 2px rgba(28,24,18,.08)}
+.study-mode-switcher button:disabled{opacity:.45;cursor:default}
+.topbar-command-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;border:1px solid #e6e2da;border-radius:7px;background:#faf9f6;color:#78726a;font-size:11.5px;cursor:pointer;white-space:nowrap}
+.topbar-command-btn:hover{background:#f2efe9;color:#2e2b27;border-color:#d8d2c7}
+.topbar-command-btn kbd{font:10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#938d84}
+@media(max-width:600px){.study-mode-switcher button{font-size:11px;padding:3px 6px}.topbar-command-btn kbd{display:none}}

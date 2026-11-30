@@ -50,3 +50,14 @@
 .learning-prompt-preview .chem-figure .figure-loading{min-height:0!important}
 .learning-prompt-preview .chem-structure{display:inline-flex!important;align-items:center;margin:0!important;overflow:visible!important}
 .learning-prompt-preview .chem-structure>svg{height:1.65em!important;width:auto!important;max-height:1.65em!important;margin:0!important}
+.practice-focus-button{display:inline-flex;align-items:center;justify-content:center;gap:5px;border:1px solid #d7c3b8;background:#fdf6f2;color:#b45c3f;border-radius:8px;padding:6px 9px;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap}
+.practice-focus-button:hover:not(:disabled){background:#f8eae2;border-color:#cca997;color:#9b482e}
+.practice-mastery-card{padding:8px 10px;border-radius:9px;background:#fff;border:1px solid #e9e4dc;margin-bottom:10px}
+.practice-mastery-stats{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11px;color:#6e6860;margin-bottom:6px;font-variant-numeric:tabular-nums}
+.practice-mastery-stats .is-mastered strong{color:#356f4c}
+.practice-mastery-stats .is-mistake{color:#b64e3c;font-weight:500}
+.practice-mastery-stats .is-due{margin-left:auto;color:#b45c3f;font-weight:550}
+.practice-mastery-bar{display:flex;height:4px;border-radius:999px;background:#ece8e0;overflow:hidden;gap:1px}
+.practice-mastery-bar .seg-mastered{background:#5c9a72;height:100%}
+.practice-mastery-bar .seg-assisted{background:#d4a259;height:100%}
+.practice-mastery-bar .seg-mistake{background:#d66956;height:100%}

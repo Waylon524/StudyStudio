@@ -11,10 +11,11 @@ type PdfAnnotationBase = {
 };
 export type PdfTextAnnotation = PdfAnnotationBase & {kind:'text'; text:string; fontSize:number};
 export type PdfShapeAnnotation = PdfAnnotationBase & {
-  kind:'line' | 'rectangle' | 'ellipse';
+  kind:'line' | 'rectangle' | 'ellipse' | 'highlight' | 'underline';
   endX:number;
   endY:number;
   strokeWidth:number;
+  text?:string;
 };
 export type PdfAnnotation = PdfTextAnnotation | PdfShapeAnnotation;
 export const PDF_MARKUP_COLORS: readonly PdfMarkupColor[];

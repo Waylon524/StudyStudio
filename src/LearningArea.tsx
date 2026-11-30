@@ -12,11 +12,14 @@ import {
   Layers,
   ListChecks,
   PenLine,
+  Play,
   SlidersHorizontal,
   Sparkles,
   Tag,
   X,
 } from 'lucide-react'
+import { evaluateQuestionReview, summarizeUnitMastery } from '../shared/practice-review.mjs'
+import type { PracticeDeckMode } from './PracticeDeckReader'
 import {
   CanvasCard,
   QuestionCard,
@@ -30,7 +33,7 @@ import type { CanvasSpec, OpenCanvasMeta, SavedCanvas, StudyQuestion, StudyType 
 import { useI18n } from './i18n'
 import './study.css'
 
-type Filter = 'all' | 'unanswered' | 'pending' | 'answered' | 'canvas'
+type Filter = 'all' | 'due' | 'mistakes' | 'unanswered' | 'pending' | 'answered' | 'canvas'
 
 const TYPE_ORDER: StudyType[] = ['choice', 'true_false', 'fill_blank', 'short_answer', 'flashcard']
 
@@ -102,6 +105,7 @@ export const LearningArea = memo(function LearningArea({
   threadId,
   onAskAgent,
   onOpenCanvas,
+  onOpenPracticeDeck,
   onManagePractice,
   onChanged,
   revision,
@@ -112,6 +116,7 @@ export const LearningArea = memo(function LearningArea({
   threadId?: string | null
   onAskAgent?: (text: string) => void
   onOpenCanvas?: (canvas: CanvasSpec, meta?: OpenCanvasMeta) => void
+  onOpenPracticeDeck?: (mode: PracticeDeckMode, unit?: string) => void
   onManagePractice?: () => void
   onChanged?: () => void
   revision?: number
@@ -129,10 +134,13 @@ export const LearningArea = memo(function LearningArea({
 
   const items = data.items || []
   const canvases = data.canvases || []
+  const masterySummary = useMemo(() => summarizeUnitMastery(items, data.attempts), [items, data.attempts])
   const visible = useMemo(
     () =>
       items.filter(q => {
         const a = latestFor(q, data.attempts)
+        if (filter === 'due') return evaluateQuestionReview(q, data.attempts).isDue
+        if (filter === 'mistakes') return evaluateQuestionReview(q, data.attempts).isMistake
         return (
           filter === 'all' ||
           (filter === 'unanswered' && !a) ||
@@ -349,6 +357,30 @@ export const LearningArea = memo(function LearningArea({
       )}
 
       <div className="practice-toolbar">
+        {onOpenPracticeDeck && (
+          <button
+            type="button"
+            className="practice-focus-button"
+            disabled={loading || !items.length}
+            title={t('practice.focusDeckTitle')}
+            onClick={() =>
+              onOpenPracticeDeck(
+                masterySummary.overall.dueCount > 0
+                  ? 'due'
+                  : masterySummary.overall.mistakeCount > 0
+                  ? 'mistakes'
+                  : 'all'
+              )
+            }
+          >
+            <Play size={13} />
+            <span>
+              {masterySummary.overall.dueCount > 0
+                ? t('practice.focusReviewDue', { count: masterySummary.overall.dueCount })
+                : t('practice.focusDeckBtn')}
+            </span>
+          </button>
+        )}
         <button
           type="button"
           className="practice-organize-button"
@@ -372,6 +404,42 @@ export const LearningArea = memo(function LearningArea({
         )}
       </div>
 
+      {items.length > 0 && (
+        <div className="practice-mastery-card" aria-label={t('practice.masteryAria')}>
+          <div className="practice-mastery-stats">
+            <span className="is-mastered">
+              <strong>{masterySummary.overall.mastered}</strong>/{masterySummary.overall.total} {t('practice.masteryIndependent')}
+            </span>
+            {masterySummary.overall.mistakeCount > 0 && (
+              <span className="is-mistake">
+                {t('practice.masteryMistakes', { count: masterySummary.overall.mistakeCount })}
+              </span>
+            )}
+            {masterySummary.overall.dueCount > 0 && (
+              <span className="is-due">
+                {t('practice.masteryDue', { count: masterySummary.overall.dueCount })}
+              </span>
+            )}
+          </div>
+          <div className="practice-mastery-bar" aria-hidden="true">
+            <span
+              className="seg-mastered"
+              style={{ width: `${(masterySummary.overall.mastered / masterySummary.overall.total) * 100}%` }}
+            />
+            <span
+              className="seg-assisted"
+              style={{
+                width: `${((masterySummary.overall.assisted + masterySummary.overall.selfAssessed) / masterySummary.overall.total) * 100}%`,
+              }}
+            />
+            <span
+              className="seg-mistake"
+              style={{ width: `${(masterySummary.overall.needsReview / masterySummary.overall.total) * 100}%` }}
+            />
+          </div>
+        </div>
+      )}
+
       {organizeNotice && (
         <div className="practice-notice" role="status">
           <Check size={13} />
@@ -391,6 +459,10 @@ export const LearningArea = memo(function LearningArea({
         {(
           [
             { id: 'all', text: t('practice.filter.all') },
+            ...(masterySummary.overall.dueCount > 0
+              ? [{ id: 'due' as Filter, text: t('practice.filter.due', { count: masterySummary.overall.dueCount }) }]
+              : []),
+            { id: 'mistakes', text: t('practice.filter.mistakes') },
             ...(canvases.length ? [{ id: 'canvas' as Filter, text: t('practice.filter.canvas') }] : []),
             { id: 'unanswered', text: t('practice.filter.unanswered') },
             { id: 'pending', text: t('practice.filter.pending') },

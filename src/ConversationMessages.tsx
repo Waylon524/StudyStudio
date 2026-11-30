@@ -1,5 +1,5 @@
-import {memo,useMemo,type ReactNode} from 'react'
-import {FileText} from 'lucide-react'
+import {memo,useMemo,useState,type ReactNode} from 'react'
+import {BookmarkPlus,Check,Copy,ExternalLink,FileText} from 'lucide-react'
 import {Markdown} from './Markdown'
 import {StudyProvider} from './StudyComponents'
 import {useI18n} from './i18n'
@@ -16,18 +16,106 @@ type Props={
   onOpenSource:(id:string,page?:number)=>void
   onOpenAttachment:(attachment:MessageAttachment)=>void
   onOpenCanvas?:(canvas:CanvasSpec,meta?:OpenCanvasMeta)=>void
+  onNoteSaved?:(sourceId:string)=>void
+  searchMatchIds?:Set<string>
+  activeSearchMessageId?:string|null
   renderMarkdown:(text:string)=>ReactNode
 }
-type MessageProps=Omit<Props,'messages'>&{message:ConversationMessage}
+type MessageProps=Omit<Props,'messages'|'searchMatchIds'|'activeSearchMessageId'>&{
+  message:ConversationMessage
+  isSearchMatch?:boolean
+  isActiveSearchMatch?:boolean
+}
+
+const PURE_STUDY_FENCE=/^`{3,}(?:study|ui)\s*\n[\s\S]*\n`{3,}\s*$/
+
+function deriveNoteTitle(text:string,fallback:string){
+  const cleaned=text.replace(/`{3,}(?:study|ui)\s*\n[\s\S]*?\n`{3,}/g,'').trim()
+  const heading=/^#{1,4}\s+(.+)$/m.exec(cleaned)?.[1]
+  const firstLine=heading||cleaned.split(/\n+/).map(line=>line.trim()).find(line=>line&&!/^[-*>]?\s*```/.test(line))||''
+  const plain=firstLine
+    .replace(/!\[[^\]]*\]\([^)]*\)/g,'')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g,'$1')
+    .replace(/[`*_~#>]+/g,'')
+    .replace(/\$\$?([^$]+)\$\$?/g,'$1')
+    .replace(/[\/\\:*?"<>|]/g,' ')
+    .replace(/\s+/g,' ')
+    .trim()
+  return (plain.slice(0,48).trim()||fallback)
+}
 
 // Existing message objects are retained when the live tail changes. Neither
 // typing nor reader updates need to revisit the saved conversation subtree.
-const Message=memo(function Message({message,courseId,threadId,onLearningChange,onAskAgent,onOpenSource,onOpenAttachment,onOpenCanvas,renderMarkdown}:MessageProps){
+const Message=memo(function Message({
+  message,courseId,threadId,onLearningChange,onAskAgent,onOpenSource,onOpenAttachment,onOpenCanvas,onNoteSaved,
+  isSearchMatch=false,isActiveSearchMatch=false,renderMarkdown
+}:MessageProps){
   const {t}=useI18n()
+  const [copied,setCopied]=useState(false)
+  const [savingNote,setSavingNote]=useState(false)
+  const [savedNote,setSavedNote]=useState<{sourceId:string;name:string}|null>(null)
+  const [saveError,setSaveError]=useState('')
   const context=useMemo(()=>({courseId,threadId:threadId||undefined,itemId:message.id,onLearningChange,onAskAgent,onOpenCanvas,renderMarkdown}),[courseId,threadId,message.id,onLearningChange,onAskAgent,onOpenCanvas,renderMarkdown])
-  return <article className={'message '+message.role+(message.streaming?' is-streaming':'')} aria-busy={message.streaming||undefined} data-message-id={message.id}>{message.role==='user'?<div className="user-bubble">{message.text}{!!message.attachments?.length&&<div className="message-attachments">{message.attachments.map(attachment=><button key={attachment.id} type="button" aria-label={t('composer.viewAttachment',{name:attachment.name})} onClick={()=>onOpenAttachment(attachment)}>{attachment.mime?.startsWith('image/')?<img src={attachment.url||'/api/courses/'+encodeURIComponent(courseId)+'/attachments/'+encodeURIComponent(attachment.id)} alt={attachment.name}/>:<FileText size={18}/>}<span>{attachment.name}</span></button>)}</div>}</div>:<><StudyProvider value={context}><Markdown text={message.text} streaming={message.streaming} incomplete={message.incomplete} allowStudy={!message.incomplete} onOpenSource={onOpenSource}/></StudyProvider>{message.incomplete&&<span className="answer-incomplete">{t('app.replyIncomplete')}</span>}</>}</article>
+  const showActions=message.role==='assistant'&&!message.streaming&&!message.incomplete&&Boolean(message.text.trim())&&!PURE_STUDY_FENCE.test(message.text.trim())
+
+  async function copyReply(){
+    try{
+      await navigator.clipboard.writeText(message.text)
+      setCopied(true)
+      setTimeout(()=>setCopied(false),1800)
+    }catch{}
+  }
+
+  async function saveAsNote(){
+    if(savingNote)return
+    setSavingNote(true);setSaveError('')
+    try{
+      const title=deriveNoteTitle(message.text,t('msg.defaultNoteTitle'))
+      const res=await fetch('/api/courses/'+encodeURIComponent(courseId)+'/notes',{
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({title,content:message.text,folder:'笔记'}),
+      })
+      const value=await res.json()
+      if(!res.ok)throw new Error(value.error||t('msg.saveNoteFailed'))
+      setSavedNote({sourceId:value.sourceId,name:value.name})
+      onLearningChange()
+      onNoteSaved?.(value.sourceId)
+    }catch(error:any){
+      setSaveError(error?.message||t('msg.saveNoteFailed'))
+    }finally{
+      setSavingNote(false)
+    }
+  }
+
+  const className='message '+message.role+(message.streaming?' is-streaming':'')+(isSearchMatch?' is-search-match':'')+(isActiveSearchMatch?' is-search-current':'')
+  return <article className={className} aria-busy={message.streaming||undefined} data-message-id={message.id}>
+    {message.role==='user'
+      ?<div className="user-bubble">{message.text}{!!message.attachments?.length&&<div className="message-attachments">{message.attachments.map(attachment=><button key={attachment.id} type="button" aria-label={t('composer.viewAttachment',{name:attachment.name})} onClick={()=>onOpenAttachment(attachment)}>{attachment.mime?.startsWith('image/')?<img src={attachment.url||'/api/courses/'+encodeURIComponent(courseId)+'/attachments/'+encodeURIComponent(attachment.id)} alt={attachment.name}/>:<FileText size={18}/>}<span>{attachment.name}</span></button>)}</div>}</div>
+      :<>
+        <StudyProvider value={context}><Markdown text={message.text} streaming={message.streaming} incomplete={message.incomplete} allowStudy={!message.incomplete} onOpenSource={onOpenSource}/></StudyProvider>
+        {message.incomplete&&<span className="answer-incomplete">{t('app.replyIncomplete')}</span>}
+        {showActions&&<div className={'message-actions'+(savedNote||saveError?' is-visible':'')}>
+          <button type="button" className="message-action-btn" onClick={()=>void copyReply()} title={t('msg.copyMarkdownTitle')}>
+            {copied?<Check size={13}/>:<Copy size={13}/>}
+            <span>{copied?t('app.copied'):t('msg.copyMarkdown')}</span>
+          </button>
+          {savedNote
+            ?<button type="button" className="message-action-btn is-saved" onClick={()=>onOpenSource(savedNote.sourceId)} title={savedNote.name}>
+              <Check size={13}/>
+              <span>{t('msg.openSavedNote')}</span>
+              <ExternalLink size={11}/>
+            </button>
+            :<button type="button" className="message-action-btn" disabled={savingNote} onClick={()=>void saveAsNote()} title={t('msg.saveAsNoteTitle')}>
+              <BookmarkPlus size={13}/>
+              <span>{savingNote?t('app.saving'):t('msg.saveAsNote')}</span>
+            </button>}
+          {saveError&&<span className="message-action-error" role="alert">{saveError}</span>}
+        </div>}
+      </>}
+  </article>
 })
 
-export const ConversationMessages=memo(function ConversationMessages({messages,...context}:Props){
-  return <>{messages.map(message=><Message key={message.id} message={message} {...context}/>)}</>
+export const ConversationMessages=memo(function ConversationMessages({messages,searchMatchIds,activeSearchMessageId,...context}:Props){
+  return <>{messages.map(message=><Message key={message.id} message={message} isSearchMatch={Boolean(searchMatchIds?.has(message.id))} isActiveSearchMatch={activeSearchMessageId===message.id} {...context}/>)}</>
 })

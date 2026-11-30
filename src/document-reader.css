@@ -420,3 +420,57 @@
 @media(prefers-reduced-motion:reduce){
   .doc-reader-spin{animation:none}
 }
+.doc-reader-pill-btn.is-quote{background:#fdf3ee;border-color:#e5c3b2;color:#b4573a}
+.doc-reader-pill-btn.is-quote:hover{background:#f9e7de;border-color:#d9ab95}
+.doc-reader-pill-btn.is-save{background:#2d2b28;border-color:#2d2b28;color:#fff}
+.doc-reader-pill-btn.is-save:hover:not(:disabled){background:#1f1d1b}
+.doc-reader-sheet.is-editing{padding:14px;display:flex;flex-direction:column;min-height:calc(100% - 24px)}
+.doc-reader-editor{
+  flex:1 1 auto;width:100%;min-height:460px;border:1px solid #e4dfd6;border-radius:8px;
+  padding:14px 16px;background:#fcfbf9;color:#282623;resize:vertical;
+  font:13.5px/1.75 ui-monospace,SFMono-Regular,Menlo,"PingFang SC",monospace;
+  outline:none;
+}
+.doc-reader-editor:focus{border-color:#c8795c;background:#fff}
+.doc-reader-badge.is-epub{background:#f5efe7;color:#936436}
+.doc-reader-badge.is-image{background:#eef3f7;color:#4a6f8a}
+.doc-reader-badge.is-sheet{background:#edf5ee;color:#397349}
+.doc-reader-epub-nav{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:8px 14px;border-bottom:1px solid #ece8e0;background:#faf9f6;flex-shrink:0;
+}
+.doc-reader-epub-nav button{
+  display:inline-flex;align-items:center;gap:4px;border:1px solid #e1dcd3;
+  background:#fff;color:#45413b;border-radius:7px;padding:4px 9px;font-size:12px;cursor:pointer;
+}
+.doc-reader-epub-nav button:hover:not(:disabled){background:#f2efe9}
+.doc-reader-epub-nav select{
+  flex:1 1 auto;min-width:0;max-width:340px;border:1px solid #e1dcd3;
+  background:#fff;color:#302d28;border-radius:7px;padding:4px 8px;font-size:12px;
+}
+.doc-reader-epub-images{display:flex;flex-direction:column;gap:12px;margin:16px 0}
+.doc-reader-epub-images figure{margin:0;padding:10px;border:1px solid #ece8e0;border-radius:10px;background:#faf9f6;text-align:center}
+.doc-reader-epub-images img{max-width:100%;max-height:460px;object-fit:contain;border-radius:6px}
+.doc-reader-epub-images figcaption{margin-top:6px;font-size:11.5px;color:#7a746b}
+.doc-reader-media-image-stage{
+  flex:1;min-height:0;overflow:auto;display:flex;align-items:center;justify-content:center;
+  padding:20px;background:#f3f1ed;
+}
+.doc-reader-media-image-stage img{
+  max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;
+  box-shadow:0 6px 26px rgba(24,20,16,.12);transition:transform .15s ease;
+}
+.doc-reader-sheet-tabs{
+  display:flex;align-items:center;gap:4px;padding:8px 14px;border-bottom:1px solid #ece8e0;
+  background:#faf9f6;overflow-x:auto;flex-shrink:0;
+}
+.doc-reader-sheet-tabs button{
+  border:1px solid transparent;background:transparent;color:#726c64;font-size:12px;
+  padding:4px 10px;border-radius:7px;cursor:pointer;white-space:nowrap;
+}
+.doc-reader-sheet-tabs button.is-active{background:#fff;color:#262420;border-color:#e2ddd4;box-shadow:0 1px 2px rgba(28,24,18,.06)}
+.doc-reader-table-wrap{flex:1;min-height:0;overflow:auto;padding:14px}
+.doc-reader-data-table{border-collapse:collapse;width:100%;font-size:12.5px;background:#fff;border:1px solid #e7e3db}
+.doc-reader-data-table th,.doc-reader-data-table td{border:1px solid #ebe7df;padding:6px 10px;text-align:left;vertical-align:top;max-width:280px;overflow-wrap:anywhere}
+.doc-reader-data-table th{background:#f7f5f0;font-weight:600;color:#4a453e;position:sticky;top:0;z-index:1}
+.doc-reader-data-table tbody tr:nth-child(even){background:#fcfbf9}

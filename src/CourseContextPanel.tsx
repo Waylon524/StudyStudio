@@ -2,6 +2,7 @@ import {memo,useEffect,useMemo,useRef,useState} from 'react'
 import type {ReactNode} from 'react'
 import {ArrowLeft,BookOpen,CalendarDays,ChevronDown,ChevronRight,FileCode2,FileSpreadsheet,FileText,Folder,FolderOpen,FolderPlus,Globe,GraduationCap,Image as ImageIcon,MessageSquarePlus,MoreHorizontal,Plus,Presentation,Search,SlidersHorizontal,Upload,X} from 'lucide-react'
 import {LearningArea} from './LearningArea'
+import type {PracticeDeckMode} from './PracticeDeckReader'
 import {CourseRequirements} from './CourseRequirements'
 import {CourseSchedule} from './CourseSchedule'
 import type {CanvasSpec,OpenCanvasMeta} from './study-types'
@@ -14,8 +15,9 @@ type PanelTab='sources'|'courseware'|'schedule'|'learning'
 type CourseFolder={path:string;name:string;kind:'courseware'|'material'}
 type SourceDetail={text?:string;content?:string;preservedText?:string;preservedtext?:string;warning?:string|string[];page?:number;pages?:number|{page?:number;number?:number;text?:string}[];pageCount?:number;truncated?:boolean;imageUrl?:string;imageurl?:string;url?:string;kind?:string}
 type PendingImport={jobId:string;attachmentId:string;sourceId?:string;name:string;relativePath:string;status:'needs_review'|'failed';reason:string}
+type SearchHit={sourceId:string;name:string;relativePath:string;folder:string;kind:'courseware'|'material';mime?:string;page?:number;snippet:string}
 type FolderNode={path:string;name:string;children:FolderNode[];sources:Source[]}
-type Props={courseId:string;revision?:number;tab:PanelTab;onTabChange:(tab:PanelTab)=>void;onUpload:(target:'sources'|'courseware')=>void;onManageMaterials?:()=>void;onManagePractice?:()=>void;uploadInProgress?:boolean;skippedCourseware?:string[];onOpenCourseware:(source:Source,page?:number)=>void;onOpenDocument:(source:Source)=>void;onOpenCanvas?:(canvas:CanvasSpec,meta?:OpenCanvasMeta)=>void;onAskAgent:(text:string)=>void;onDraftMessage?:(text:string)=>void;onChanged?:()=>void;renderMarkdown?:(text:string)=>ReactNode;focusSourceId?:string|null;focusSourcePage?:number|null;currentSourceId?:string|null}
+type Props={courseId:string;revision?:number;tab:PanelTab;onTabChange:(tab:PanelTab)=>void;onUpload:(target:'sources'|'courseware')=>void;onManageMaterials?:()=>void;onManagePractice?:()=>void;uploadInProgress?:boolean;skippedCourseware?:string[];onOpenCourseware:(source:Source,page?:number)=>void;onOpenDocument:(source:Source,page?:number)=>void;onOpenCanvas?:(canvas:CanvasSpec,meta?:OpenCanvasMeta)=>void;onOpenPracticeDeck?:(mode:PracticeDeckMode,unit?:string)=>void;onOpenCourseEvent?:(courseId:string,sourceId?:string,page?:number)=>void;onSourcesLoaded?:(sources:Source[])=>void;onAskAgent:(text:string)=>void;onDraftMessage?:(text:string)=>void;onChanged?:()=>void;renderMarkdown?:(text:string)=>ReactNode;focusSourceId?:string|null;focusSourcePage?:number|null;currentSourceId?:string|null}
 
 async function request(path:string,body?:unknown,signal?:AbortSignal){
  const response=await fetch(path,body===undefined?{signal}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal})
@@ -58,18 +60,22 @@ function buildTree(sources:Source[],folders:CourseFolder[],naturalNames:Intl.Col
  sort(root);return root
 }
 
-export const CourseContextPanel=memo(function CourseContextPanel({courseId,revision,tab,onTabChange,onUpload,onManageMaterials,onManagePractice,uploadInProgress,skippedCourseware,onOpenCourseware,onOpenDocument,onOpenCanvas,onAskAgent,onDraftMessage,onChanged,renderMarkdown,focusSourceId,focusSourcePage,currentSourceId}:Props){
+export const CourseContextPanel=memo(function CourseContextPanel({courseId,revision,tab,onTabChange,onUpload,onManageMaterials,onManagePractice,uploadInProgress,skippedCourseware,onOpenCourseware,onOpenDocument,onOpenCanvas,onOpenPracticeDeck,onOpenCourseEvent,onSourcesLoaded,onAskAgent,onDraftMessage,onChanged,renderMarkdown,focusSourceId,focusSourcePage,currentSourceId}:Props){
  const {t,collator,folderDisplayName}=useI18n()
  const [sources,setSources]=useState<Source[]>([]),[folders,setFolders]=useState<CourseFolder[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[busy,setBusy]=useState(false),[refresh,setRefresh]=useState(0)
  const [openedId,setOpenedId]=useState<string|null>(null),[detail,setDetail]=useState<SourceDetail|null>(null),[reading,setReading]=useState(false),[readError,setReadError]=useState(''),[focusUnavailable,setFocusUnavailable]=useState('')
  const [pendingImports,setPendingImports]=useState<PendingImport[]>([]),[activeImportIds,setActiveImportIds]=useState<string[]>([]),[showImportDetails,setShowImportDetails]=useState(false),[retrying,setRetrying]=useState(false),[importError,setImportError]=useState(''),[newFolder,setNewFolder]=useState(false),[folderName,setFolderName]=useState(''),[movingId,setMovingId]=useState<string|null>(null),[collapsed,setCollapsed]=useState<Set<string>>(new Set())
  const [filterText,setFilterText]=useState('')
+ const [searchMode,setSearchMode]=useState<'name'|'content'>('name')
+ const [contentHits,setContentHits]=useState<SearchHit[]>([])
+ const [searchingContent,setSearchingContent]=useState(false)
+ const [contentSearchError,setContentSearchError]=useState('')
  const activeCourse=useRef(courseId),sourceRequest=useRef(0),readRequest=useRef(0),lastFocus=useRef(''),mutation=useRef(false),reader=useRef<HTMLElement|null>(null)
  const render=renderMarkdown||((text:string)=><div style={{whiteSpace:'pre-wrap'}}>{text}</div>)
  const base='/api/courses/'+encodeURIComponent(courseId),isCourseware=tab==='courseware',opened=sources.find(source=>source.id===openedId)
  useEffect(()=>{
   activeCourse.current=courseId;sourceRequest.current++;readRequest.current++;lastFocus.current='';mutation.current=false
-  setSources([]);setFolders([]);setOpenedId(null);setDetail(null);setReadError('');setError('');setFocusUnavailable('');setBusy(false);setPendingImports([]);setActiveImportIds([]);setShowImportDetails(false);setImportError('');setRetrying(false);setNewFolder(false);setFolderName('');setMovingId(null);setCollapsed(new Set());setFilterText('')
+  setSources([]);setFolders([]);setOpenedId(null);setDetail(null);setReadError('');setError('');setFocusUnavailable('');setBusy(false);setPendingImports([]);setActiveImportIds([]);setShowImportDetails(false);setImportError('');setRetrying(false);setNewFolder(false);setFolderName('');setMovingId(null);setCollapsed(new Set());setFilterText('');setSearchMode('name');setContentHits([]);setSearchingContent(false);setContentSearchError('')
  },[courseId])
  useEffect(()=>{
   const controller=new AbortController(),requestId=++sourceRequest.current
@@ -78,10 +84,25 @@ export const CourseContextPanel=memo(function CourseContextPanel({courseId,revis
    if(activeCourse.current!==courseId||requestId!==sourceRequest.current)return
    if(!Array.isArray(sourceData.sources)||!Array.isArray(folderData.folders))throw new Error(tCurrent('sidebar.listUnavailable'))
    setSources(sourceData.sources);setFolders(folderData.folders)
+   onSourcesLoaded?.(sourceData.sources)
   }).catch(error=>{if(error.name!=='AbortError'&&activeCourse.current===courseId&&requestId===sourceRequest.current)setError(error.message)}).finally(()=>{if(activeCourse.current===courseId&&requestId===sourceRequest.current)setLoading(false)})
   return()=>controller.abort()
  },[courseId,revision,refresh])
- useEffect(()=>{setNewFolder(false);setFolderName('');setMovingId(null);setFilterText('')},[tab])
+ useEffect(()=>{setNewFolder(false);setFolderName('');setMovingId(null);setFilterText('');setSearchMode('name');setContentHits([]);setContentSearchError('')},[tab])
+ useEffect(()=>{
+  if(searchMode!=='content'){setContentHits([]);setSearchingContent(false);setContentSearchError('');return}
+  const q=filterText.trim()
+  if(!q){setContentHits([]);setSearchingContent(false);setContentSearchError('');return}
+  const controller=new AbortController()
+  const timer=setTimeout(()=>{
+   setSearchingContent(true);setContentSearchError('')
+   request(base+'/search?q='+encodeURIComponent(q)+'&limit=30',undefined,controller.signal)
+    .then(value=>{if(!controller.signal.aborted)setContentHits(Array.isArray(value.results)?value.results:[])})
+    .catch(err=>{if(err.name!=='AbortError'&&!controller.signal.aborted){setContentHits([]);setContentSearchError(err.message||tCurrent('sidebar.readFailed'))}})
+    .finally(()=>{if(!controller.signal.aborted)setSearchingContent(false)})
+  },260)
+  return()=>{clearTimeout(timer);controller.abort()}
+ },[searchMode,filterText,base,revision])
  useEffect(()=>{
   const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined,lastStatus=''
   async function load(){try{const value=await request(base+'/imports',undefined,controller.signal);if(controller.signal.aborted)return;const pending=Array.isArray(value.pending)?value.pending:[],activeIds=Array.isArray(value.activeAttachmentIds)?value.activeAttachmentIds:[];setPendingImports(pending);setActiveImportIds(activeIds);setImportError('');const signature=JSON.stringify([pending,activeIds]);if(lastStatus&&signature!==lastStatus)setRefresh(previous=>previous+1);lastStatus=signature;if(value.active)timer=setTimeout(load,2000)}catch(error:any){if(error.name!=='AbortError')setImportError(error.message)}}
@@ -99,7 +120,7 @@ export const CourseContextPanel=memo(function CourseContextPanel({courseId,revis
  async function openSource(source:Source,page?:number){
   setFocusUnavailable('');setMovingId(null)
   if(isPdf(source)){onOpenCourseware(source,page);return}
-  if(isMarkdown(source)||isHtml(source)){onOpenDocument(source);return}
+  if(isMarkdown(source)||isHtml(source)||isEpub(source)||isImage(source)||isSpreadsheet(source)){onOpenDocument(source,page);return}
   onTabChange('sources')
   setOpenedId(source.id);setDetail(null);setReadError('')
   if(isSlides(source)){setReading(false);return}
@@ -137,7 +158,7 @@ export const CourseContextPanel=memo(function CourseContextPanel({courseId,revis
  const filteredMaterials=useMemo(()=>normalizedQuery?rawMaterials.filter(s=>s.name.toLowerCase().includes(normalizedQuery)||s.folder.toLowerCase().includes(normalizedQuery)||folderDisplayName(s.folder).toLowerCase().includes(normalizedQuery)):rawMaterials,[rawMaterials,normalizedQuery,folderDisplayName])
  const materialTree=useMemo(()=>buildTree(filteredMaterials,normalizedQuery?[]:folders.filter(folder=>folder.kind==='material'),collator),[filteredMaterials,folders,normalizedQuery,collator])
  const allFolders=useMemo(()=>['',...new Set([...folders.map(folder=>folder.path),...sources.map(source=>sourceFolder(source))].filter(Boolean))].sort((a,b)=>collator.compare(a,b)),[folders,sources,collator])
- const showQuickSearch=(isCourseware?flatCourseware.length:rawMaterials.length)>=5||Boolean(filterText)
+ const showQuickSearch=sources.length>0||Boolean(filterText)
  const requestedPage=opened?.id===focusSourceId?focusSourcePage:null,detailText=detail?.text||detail?.preservedText||detail?.preservedtext||detail?.content||''
  const warnings=Array.isArray(detail?.warning)?detail.warning.filter(Boolean):detail?.warning?[detail.warning]:[]
  const textPages=useMemo(()=>{const matches=[...detailText.matchAll(/(?:^|\n)\[第\s*(\d+)\s*页(?:幻灯片)?\]\s*/g)];return matches.map((match,index)=>({page:Number(match[1]),text:detailText.slice((match.index||0)+match[0].length,index+1<matches.length?matches[index+1].index:undefined)}))},[detailText])
@@ -195,7 +216,7 @@ export const CourseContextPanel=memo(function CourseContextPanel({courseId,revis
    </div>
   </header>
   <div className="context-panel-body" role="tabpanel" aria-label={activeTabLabel}>
-   {tab==='schedule'?<div className="context-daily">{error&&<p className="context-error" role="alert">{error}</p>}<CourseSchedule courseId={courseId} revision={revision} onChanged={onChanged} onOpenSource={(id,page)=>{const source=sources.find(item=>item.id===id);if(source)void openSource(source,page);else setError(t('sidebar.sourceRemoved'))}}/><CourseRequirements courseId={courseId} revision={revision} refresh={refresh} onAskAgent={onAskAgent} onDraftMessage={onDraftMessage} onOpenSource={(id,page)=>{const source=sources.find(item=>item.id===id);if(source)void openSource(source,page);else setError(t('sidebar.sourceRemoved'))}}/></div>:tab==='learning'?<LearningArea courseId={courseId} revision={revision} onAskAgent={onAskAgent} onOpenCanvas={onOpenCanvas} onManagePractice={onManagePractice} onChanged={onChanged} renderMarkdown={renderMarkdown} compact/>:showPreview&&opened?<section className="context-source-reader" ref={reader}>
+   {tab==='schedule'?<div className="context-daily">{error&&<p className="context-error" role="alert">{error}</p>}<CourseSchedule courseId={courseId} revision={revision} onChanged={onChanged} onOpenSource={(id,page)=>{const source=sources.find(item=>item.id===id);if(source)void openSource(source,page);else setError(t('sidebar.sourceRemoved'))}} onOpenCourseEvent={onOpenCourseEvent}/><CourseRequirements courseId={courseId} revision={revision} refresh={refresh} onAskAgent={onAskAgent} onDraftMessage={onDraftMessage} onOpenSource={(id,page)=>{const source=sources.find(item=>item.id===id);if(source)void openSource(source,page);else setError(t('sidebar.sourceRemoved'))}}/></div>:tab==='learning'?<LearningArea courseId={courseId} revision={revision} onAskAgent={onAskAgent} onOpenCanvas={onOpenCanvas} onOpenPracticeDeck={onOpenPracticeDeck} onManagePractice={onManagePractice} onChanged={onChanged} renderMarkdown={renderMarkdown} compact/>:showPreview&&opened?<section className="context-source-reader" ref={reader}>
     <button className="context-back" onClick={closePreview}><ArrowLeft size={13}/>{isCourseware?t('sidebar.backToCourseware'):t('sidebar.backToMaterials')}</button>
     <div className="context-reader-heading">{openedVisual&&<span className={'context-document-icon is-'+openedVisual.tone}>{openedVisual.icon}</span>}<h2>{opened.name}</h2></div>
     {isSlides(opened)?<div className="context-format-note"><Presentation size={24}/><p>{t('sidebar.slidesConvertNote')}</p><button className="context-text-button" disabled={uploadInProgress} onClick={()=>onUpload('courseware')}><Upload size={14}/>{t('sidebar.uploadPdfCourseware')}</button></div>:<>
@@ -215,12 +236,37 @@ export const CourseContextPanel=memo(function CourseContextPanel({courseId,revis
      <button className="context-upload-button" onClick={()=>onUpload(isCourseware?'courseware':'sources')} disabled={busy||uploadInProgress}><Plus size={14}/>{isCourseware?t('sidebar.addCourseware'):t('sidebar.addMaterials')}</button>
      {onManageMaterials&&<button type="button" className="context-manage-button" aria-label={t('sidebar.manageMaterials')} title={t('sidebar.manageMaterials')} onClick={onManageMaterials}><SlidersHorizontal size={14}/></button>}
     </div>
-    {showQuickSearch&&<label className="context-search-box"><Search size={13}/><input type="search" aria-label={isCourseware?t('sidebar.searchCourseware'):t('sidebar.searchMaterials')} placeholder={isCourseware?t('sidebar.searchCoursewarePlaceholder'):t('sidebar.searchMaterialsPlaceholder')} value={filterText} onChange={event=>setFilterText(event.target.value)}/>{filterText&&<button type="button" aria-label={t('app.clearSearch')} onClick={()=>setFilterText('')}><X size={12}/></button>}</label>}
+    {showQuickSearch&&<div className="context-search-wrap">
+     <label className="context-search-box"><Search size={13}/><input type="search" aria-label={searchMode==='content'?t('sidebar.searchContentAria'):isCourseware?t('sidebar.searchCourseware'):t('sidebar.searchMaterials')} placeholder={searchMode==='content'?t('sidebar.searchContentPlaceholder'):isCourseware?t('sidebar.searchCoursewarePlaceholder'):t('sidebar.searchMaterialsPlaceholder')} value={filterText} onChange={event=>setFilterText(event.target.value)}/>{filterText&&<button type="button" aria-label={t('app.clearSearch')} onClick={()=>setFilterText('')}><X size={12}/></button>}</label>
+     <div className="context-search-mode" role="tablist" aria-label={t('sidebar.searchModeAria')}>
+      <button type="button" role="tab" aria-selected={searchMode==='name'} className={searchMode==='name'?'is-active':''} onClick={()=>setSearchMode('name')}>{t('sidebar.searchModeName')}</button>
+      <button type="button" role="tab" aria-selected={searchMode==='content'} className={searchMode==='content'?'is-active':''} onClick={()=>setSearchMode('content')}>{t('sidebar.searchModeContent')}</button>
+     </div>
+    </div>}
     {isCourseware&&Boolean(skippedCourseware?.length)&&<p className="context-error" role="status">{t('sidebar.skippedCourseware')}<br/>{skippedCourseware?.join(', ')}</p>}
     {activeImportIds.length>0?<div className="context-import-status" role="status"><span className="spinner"/>{t('sidebar.organizingImports',{count:activeImportIds.length})}</div>:pendingImports.length>0&&<div className="context-import-card"><div className="context-import-status needs-review" role="status"><button className="context-import-details-toggle" type="button" aria-expanded={showImportDetails} onClick={()=>setShowImportDetails(value=>!value)}>{t('sidebar.pendingImports',{count:pendingImports.length})}<ChevronDown size={12}/></button><button type="button" disabled={retrying||busy} onClick={()=>void retryImport()}>{retrying?t('sidebar.retrying'):t('app.retry')}</button></div>{showImportDetails&&<ul className="context-import-details">{pendingImports.map(item=>{const source=pendingSource(item);return <li key={item.attachmentId}><button className="context-import-file" type="button" disabled={!source} onClick={()=>source&&void openSource(source)}>{item.name}</button><p>{item.reason}</p>{source&&<div className="context-import-actions"><select aria-label={t('sidebar.confirmCategoryAria',{name:source.name})} value={sourceFolder(source)} disabled={busy||retrying} onChange={event=>void moveSource(source,event.target.value,true)}>{[...new Set([...allFolders,'课件','教材','作业','笔记','课程说明','图片','其他资料'])].map(folder=><option key={folder} value={folder}>{folderDisplayName(folder)}</option>)}</select><button type="button" disabled={busy||retrying} onClick={()=>void moveSource(source,sourceFolder(source),true)}>{t('app.confirm')}</button></div>}</li>})}</ul>}</div>}
     {importError&&<div className="context-error" role="alert">{importError}</div>}
     {error&&<div className="context-error" role="alert">{error}</div>}{focusUnavailable&&<div className="context-error" role="alert">{focusUnavailable}</div>}
-    {loading&&!sources.length?<div className="context-loading"><span className="spinner"/>{t('app.loading')}</div>:(isCourseware?!flatCourseware.length:!rawMaterials.length&&!folders.some(f=>f.kind==='material'&&f.path))?<div className="context-empty"><div>{isCourseware?<Presentation size={22}/>:<FileText size={22}/>}</div><h2>{isCourseware?t('sidebar.emptyCoursewareTitle'):t('sidebar.emptyMaterialsTitle')}</h2><p>{isCourseware?t('sidebar.emptyCoursewareDesc'):t('sidebar.emptyMaterialsDesc')}</p><button disabled={uploadInProgress} onClick={()=>onUpload(isCourseware?'courseware':'sources')}><Upload size={14}/>{isCourseware?t('sidebar.addCourseware'):t('sidebar.addMaterials')}</button></div>:normalizedQuery&&(isCourseware?!filteredCourseware.length:!filteredMaterials.length)?<div className="context-filter-empty"><p>{isCourseware?t('sidebar.noMatchingCourseware'):t('sidebar.noMatchingMaterials')}</p><button type="button" onClick={()=>setFilterText('')}>{t('sidebar.clearFilter')}</button></div>:<>
+    {searchMode==='content'&&normalizedQuery?<>
+     {searchingContent?<div className="context-loading"><span className="spinner"/>{t('sidebar.searchingContent')}</div>
+     :contentSearchError?<div className="context-error" role="alert">{contentSearchError}</div>
+     :contentHits.length===0?<div className="context-filter-empty"><p>{t('sidebar.noContentMatches')}</p><button type="button" onClick={()=>setFilterText('')}>{t('sidebar.clearFilter')}</button></div>
+     :<div className="context-fulltext-results">
+      {contentHits.map((hit,idx)=>{
+       const matched=sources.find(s=>s.id===hit.sourceId)
+       const visual=matched?sourceVisual(matched):{tone:'doc',icon:<FileText size={14}/>}
+       return <button key={`${hit.sourceId}:${hit.page||0}:${idx}`} type="button" className="context-fulltext-card" onClick={()=>{if(matched)void openSource(matched,hit.page)}}>
+        <div className="context-fulltext-head">
+         <span className={'context-document-icon is-'+visual.tone}>{visual.icon}</span>
+         <strong title={hit.relativePath}>{hit.name}</strong>
+         {hit.page!=null&&<span className="context-fulltext-page">P{hit.page}</span>}
+        </div>
+        <p className="context-fulltext-snippet">{hit.snippet}</p>
+       </button>
+      })}
+     </div>}
+    </>
+    :loading&&!sources.length?<div className="context-loading"><span className="spinner"/>{t('app.loading')}</div>:(isCourseware?!flatCourseware.length:!rawMaterials.length&&!folders.some(f=>f.kind==='material'&&f.path))?<div className="context-empty"><div>{isCourseware?<Presentation size={22}/>:<FileText size={22}/>}</div><h2>{isCourseware?t('sidebar.emptyCoursewareTitle'):t('sidebar.emptyMaterialsTitle')}</h2><p>{isCourseware?t('sidebar.emptyCoursewareDesc'):t('sidebar.emptyMaterialsDesc')}</p><button disabled={uploadInProgress} onClick={()=>onUpload(isCourseware?'courseware':'sources')}><Upload size={14}/>{isCourseware?t('sidebar.addCourseware'):t('sidebar.addMaterials')}</button></div>:normalizedQuery&&(isCourseware?!filteredCourseware.length:!filteredMaterials.length)?<div className="context-filter-empty"><p>{isCourseware?t('sidebar.noMatchingCourseware'):t('sidebar.noMatchingMaterials')}</p><div className="context-filter-empty-actions"><button type="button" onClick={()=>setSearchMode('content')}>{t('sidebar.tryContentSearch')}</button><button type="button" onClick={()=>setFilterText('')}>{t('sidebar.clearFilter')}</button></div></div>:<>
      <div className={isCourseware?'context-courseware-list':'context-source-tree'}>{isCourseware?filteredCourseware.map(renderSource):<>{materialTree.sources.map(renderSource)}{materialTree.children.map(renderFolder)}</>}</div>
     </>}
    </section>}

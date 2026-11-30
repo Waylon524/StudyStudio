@@ -1,16 +1,61 @@
 .course-schedule{padding:14px 0 18px;color:#3f3c37;font-size:12px}
-.course-schedule-toolbar{display:flex;align-items:center;gap:7px;margin:0 0 12px}
+.course-schedule-toolbar{display:flex;align-items:center;gap:6px;margin:0 0 12px;flex-wrap:wrap}
 .course-schedule-toolbar h2{font-size:12.5px;font-weight:600;color:#262420;margin:0}
 .course-schedule-toolbar small{
  font-size:10.5px;color:#7c766d;background:#ece9e2;border-radius:999px;
  padding:0 7px;line-height:1.6;font-variant-numeric:tabular-nums;
 }
+.schedule-toolbar-right{margin-left:auto;display:flex;align-items:center;gap:5px}
+.schedule-scope-switch{
+ display:inline-flex;align-items:center;padding:2px;border-radius:7px;
+ background:#ece9e2;gap:1px;
+}
+.schedule-scope-switch button{
+ border:0;background:transparent;color:#746e66;font-size:10.5px;font-weight:500;
+ padding:2px 7px;border-radius:5px;line-height:1.45;cursor:pointer;
+}
+.schedule-scope-switch button.is-active{
+ background:#fff;color:#262420;box-shadow:0 1px 2px rgba(28,24,18,.08);
+}
+.schedule-ics-link{
+ width:24px;height:24px;border-radius:6px;display:grid;place-items:center;
+ color:#6c665d;text-decoration:none;border:1px solid #e4dfd7;background:#fff;
+}
+.schedule-ics-link:hover{background:#f3f0ea;color:#262420;border-color:#d4cec4}
 .schedule-list{list-style:none;padding:0;margin:0}
 .schedule-event{margin:0;padding:0}
+.schedule-event.is-past{opacity:.66}
 .schedule-date{
+ display:flex;align-items:center;justify-content:space-between;gap:8px;
  padding:12px 0 7px;font-size:11px;font-weight:550;color:#868076;
  letter-spacing:.01em;line-height:1.5;font-variant-numeric:tabular-nums;
 }
+.schedule-countdown{
+ font-size:10px;font-weight:550;padding:1px 7px;border-radius:999px;line-height:1.5;
+ white-space:nowrap;
+}
+.schedule-countdown.is-urgent{background:#fdf0ec;color:#b85639;border:1px solid #f2cfc4}
+.schedule-countdown.is-soon{background:#fcf5ea;color:#9a6734;border:1px solid #ecdbc0}
+.schedule-countdown.is-upcoming{background:#f2f0ec;color:#6f6a62;border:1px solid #e5e1d9}
+.schedule-countdown.is-past{background:#f3f2ef;color:#9b958c;border:1px solid #e8e5de}
+.schedule-event-head{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:0 0 3px;flex-wrap:wrap}
+.schedule-event-head .schedule-event-time{margin:0}
+.schedule-course-chip{
+ border:1px solid #e6e0d6;background:#f7f5f0;color:#5c574f;border-radius:999px;
+ padding:1px 7px;font-size:10px;font-weight:500;line-height:1.45;max-width:130px;
+ overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+button.schedule-course-chip:hover{background:#efeae1;color:#262420;border-color:#d5cec3}
+.schedule-event-foot{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:6px}
+.schedule-event-foot:empty{display:none}
+.schedule-event-foot .schedule-event-status{margin-top:0}
+.schedule-source-link{
+ display:inline-flex;align-items:center;gap:4px;border:0;background:#f4f2ed;
+ color:#6c665d;border-radius:6px;padding:2px 7px;font-size:10.5px;line-height:1.45;
+ max-width:100%;overflow:hidden;
+}
+.schedule-source-link span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.schedule-source-link:hover{background:#eae6de;color:#262420}
 .schedule-event:first-child>.schedule-date{padding-top:0}
 .schedule-event-line{
  display:flex;position:relative;align-items:flex-start;

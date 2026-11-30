@@ -708,8 +708,8 @@ export class LearningStore {
       const stat=await handle.stat();if(!stat.isFile()||stat.size>MAX_MATERIAL_BYTES)throw Error('文件不存在或超过 '+MATERIAL_SIZE_LABEL+'。');
       const data=Buffer.alloc(Math.min(stat.size,(limit+1)*4)),{bytesRead}=await handle.read(data,0,data.length,0);
       let decoded;try{decoded=new TextDecoder('utf-8',{fatal:true}).decode(data.subarray(0,bytesRead),{stream:bytesRead<stat.size});}catch{return {relativePath,kind:'text',text:'',truncated:false,warning:'文本编码无法按 UTF-8 读取；原文件仍然保留。'};}
-      const characters=Array.from(decoded),truncated=bytesRead<stat.size||characters.length>limit;
-      return {relativePath,kind:'text',text:characters.slice(0,limit).join(''),truncated,warning:truncated?`提取文字超过 ${limit} 字符，已截断。`:null};
+      const characters=Array.from(decoded),truncated=bytesRead<stat.size||characters.length>limit,text=characters.slice(0,limit).join('');
+      return {relativePath,kind:'text',text,truncated,...(!truncated?{version:digest(text)}:{}),warning:truncated?`提取文字超过 ${limit} 字符，已截断。`:null};
     }finally{await handle.close();}
   }
   async readFile(course,relativePath,{limit=100000}={}) {
@@ -779,6 +779,76 @@ export class LearningStore {
     const source=await this.sourceById(course,recordId);
     if(!source)throw Error('文件已写入但索引读取失败。');
     return {action,source,sourceId:source.id,name:source.name,relativePath:source.relativePath,folder:source.folder,size:source.size,mime:source.mime,citation:`[${source.name}](study-source:${source.id})`};
+  }
+  async saveUserNote(course,{title,content,folder='笔记'}) {
+    if(typeof content!=='string'||!content.trim())throw Object.assign(Error('笔记内容不能为空。'),{status:400});
+    const bytes=Buffer.from(content,'utf8');
+    if(bytes.length>MAX_AGENT_FILE_BYTES)throw Object.assign(Error('笔记内容超过 500 KB 上限。'),{status:400});
+    const rawFolder=typeof folder==='string'?folder.trim().replace(/^\/+|\/+$/g,''):'笔记';
+    const folderSegments=rawFolder?rawFolder.split('/'):[];
+    if(folderSegments.length>4||folderSegments.some(seg=>!seg||seg==='.'||seg==='..'||seg.startsWith('.')||seg.length>120||/[\/\\\x00-\x1f]/.test(seg)||seg==='课件'||seg.toLowerCase()==='courseware'||seg==='待整理')){
+      throw Object.assign(Error('目标目录无效。'),{status:400});
+    }
+    const cleanTitle=String(title||'').replace(/[\x00-\x1f\/\\:*?"<>|]/g,' ').replace(/\s+/g,' ').trim().replace(/^\.+/, '').replace(/\.md$/i,'').slice(0,80).trim()||'学习笔记';
+    const targetFolder=folderSegments.join('/');
+    if(targetFolder)await this.makeFolder(course,targetFolder);else await this.initCourse(course);
+    const recordId=await this._mutate(course,async s=>{
+      s.sourceIndex ||= [];
+      let relativePath,target;
+      for(let n=1;n<10000;n++){
+        const filename=n===1?`${cleanTitle}.md`:`${cleanTitle} (${n}).md`;
+        relativePath=targetFolder?`${targetFolder}/${filename}`:filename;
+        if(internalFilesLower.has(relativePath.toLowerCase()))continue;
+        target=await this.safePath(course,relativePath);
+        try{await fs.writeFile(target,bytes,{flag:'wx',mode:0o600});break}catch(e){if(e.code!=='EEXIST'||n===9999)throw e;}
+      }
+      const stat=await fs.stat(target),identity=`${stat.dev}:${stat.ino}`;
+      let id=digest([course.id,'source',relativePath]);
+      if(s.sourceIndex.some(x=>x.id===id))id=digest([course.id,'source',randomUUID()]);
+      s.sourceIndex.push({id,relativePath,identity,attachmentId:null});
+      return id;
+    });
+    const source=await this.sourceById(course,recordId);
+    if(!source)throw Error('笔记已保存但索引读取失败。');
+    return {source,sourceId:source.id,name:source.name,relativePath:source.relativePath,folder:source.folder,version:digest(content)};
+  }
+  async updateUserTextFile(course,{relativePath:inputPath,content,version}) {
+    if(typeof inputPath!=='string'||!inputPath.trim()||inputPath.length>400||inputPath.includes('\0')||inputPath.includes('\\')||/[\x00-\x1f]/.test(inputPath))throw Object.assign(Error('文件路径无效。'),{status:400});
+    const raw=inputPath.trim();
+    if(raw.startsWith('/')||raw.endsWith('/'))throw Object.assign(Error('文件路径无效。'),{status:400});
+    const segments=raw.split('/');
+    if(segments.length>6||segments.some(seg=>!seg||seg==='.'||seg==='..'||seg.startsWith('.')||seg.length>200||/[\/\\\x00-\x1f]/.test(seg)||seg!==seg.trim()))throw Object.assign(Error('文件路径无效。'),{status:400});
+    if(segments.slice(0,-1).some(s=>s==='课件'||s.toLowerCase()==='courseware')||segments[0]==='待整理')throw Object.assign(Error('该目录下的文件不可直接编辑。'),{status:403});
+    if(segments.length===1&&internalFilesLower.has(segments[0].toLowerCase()))throw Object.assign(Error('系统文件请使用专用编辑入口保存。'),{status:403});
+    const ext=path.extname(segments[segments.length-1]).toLowerCase();
+    if(!['.md','.markdown','.txt'].includes(ext))throw Object.assign(Error('仅支持行内编辑 Markdown 或纯文本文件。'),{status:400});
+    if(typeof content!=='string')throw Object.assign(Error('文件内容无效。'),{status:400});
+    const bytes=Buffer.from(content,'utf8');
+    if(bytes.length>MAX_AGENT_FILE_BYTES)throw Object.assign(Error('文件内容超过 500 KB 上限。'),{status:400});
+    if(typeof version!=='string'||!/^[0-9a-f]{24}$/.test(version))throw Object.assign(Error('缺少有效的文件版本校验，请刷新后重试。'),{status:400});
+    const relativePath=segments.join('/');
+    return this._mutate(course,async s=>{
+      const target=await this.safePath(course,relativePath);
+      const handle=await fs.open(target,constants.O_RDONLY|constants.O_NOFOLLOW);
+      let current,mode;
+      try{
+        const st=await handle.stat();if(!st.isFile()||st.size>MAX_AGENT_FILE_BYTES)throw Object.assign(Error('目标文件不可编辑。'),{status:400});
+        mode=st.mode&0o777;
+        current=await handle.readFile('utf8');
+      }finally{await handle.close();}
+      if(digest(current)!==version)throw Object.assign(Error('文件已被其他操作修改，请重新读取后再保存。'),{status:409});
+      const tmp=await this.safePath(course,`.study-studio/edit-${randomUUID()}.tmp`);
+      try{
+        await fs.writeFile(tmp,bytes,{flag:'wx',mode:mode||0o600});
+        await this.safePath(course,relativePath);
+        if(digest(await fs.readFile(target,'utf8'))!==version)throw Object.assign(Error('文件已被其他操作修改，请重新读取后再保存。'),{status:409});
+        await fs.rename(tmp,target);
+      }finally{await fs.rm(tmp,{force:true});}
+      const nextStat=await fs.stat(target),identity=`${nextStat.dev}:${nextStat.ino}`;
+      const record=(s.sourceIndex||[]).find(x=>x.relativePath===relativePath);
+      if(record)record.identity=identity;
+      return {relativePath,text:content,version:digest(content),size:nextStat.size};
+    });
   }
   async upload(course,{name,mime,data,folder='附件',intent}) {
     if (!Buffer.isBuffer(data) || data.length>MAX_MATERIAL_BYTES || (!data.length&&intent!=='courseware') || typeof name !== 'string' || !name || name.startsWith('.') || name.length>240 || /[\/\\\x00-\x1f]/.test(name)) throw Error('附件无效或超过 '+MATERIAL_SIZE_LABEL+'。');

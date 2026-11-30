@@ -3,7 +3,8 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState } from 're
 import type { ErrorInfo, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { PDFViewer, Panel, ToolbarItem, type Viewer, type ViewerConfig, type Layout, type CommandDefinition, type EmbedPdfViewerElement } from '@embedpdf/viewer-react'
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Download, LoaderCircle, MessageSquareQuote, RefreshCw, Search, X } from 'lucide-react'
+import { BookmarkPlus, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Download, Highlighter, LoaderCircle, MessageSquareQuote, RefreshCw, Search, X } from 'lucide-react'
+import type { PdfAnnotation } from '../shared/pdf-markup.mjs'
 import type { PdfReaderProps, PdfRegionSelection } from './PdfReader'
 import type { PdfOutlineNode } from '../shared/pdf-outline.mjs'
 import { pdfAnnotationFont } from './embedPdfAnnotationMapping'
@@ -20,6 +21,7 @@ export type EmbedPdfReaderProps = PdfReaderProps & {
   /** A host can retain the original reader as a recovery path. */
   onViewerError?: () => void
   onFocusQuestion?: () => void
+  onNoteSaved?: (sourceId:string) => void
 }
 
 // Register before restoring annotations. A global CJK fallback can break source-page rendering.
@@ -31,10 +33,10 @@ const fonts:ViewerConfig['fonts'] = [{...pdfAnnotationFont,label:'思源黑体'}
 const plugins:ViewerConfig['plugins'] = {
   stage:{flow:'paged',spread:'none',zoom:{mode:'fit-width'},turnGestures:false,scrollChaining:false},
   actions:{javascript:{enabled:false},openSequence:'off',triggers:{document:false,page:false,annotation:false}},
-  annotation:{editable:['free-text','square','circle','line'],afterCreate:{select:true,tool:'default',editText:true},tools:[{id:'free-text',defaults:{fontFamily:pdfAnnotationFont.key,fontSize:18,fontColor:'#000000'}},{id:'line',defaults:{strokeWidth:2}},{id:'square',defaults:{strokeWidth:2}},{id:'circle',defaults:{strokeWidth:2}}]},
+  annotation:{editable:['free-text','square','circle','line','highlight','underline'],afterCreate:{select:true,tool:'default',editText:true},tools:[{id:'free-text',defaults:{fontFamily:pdfAnnotationFont.key,fontSize:18,fontColor:'#000000'}},{id:'line',defaults:{strokeWidth:2}},{id:'square',defaults:{strokeWidth:2}},{id:'circle',defaults:{strokeWidth:2}},{id:'highlight',defaults:{color:'#e9b818',opacity:0.4}},{id:'underline',defaults:{color:'#d52d29'}}]},
 }
 const features:ViewerConfig['features'] = {
-  annotations:false,'annotations.text':true,shapes:true,snapshots:true,
+  annotations:false,'annotations.text':true,'annotations.highlight':true,'annotations.markup':true,shapes:true,snapshots:true,
   comments:false,stamps:false,signatures:false,forms:false,pages:false,
   attachments:false,redaction:false,measurement:false,
   'outline.editing':false,'documents.open':false,'documents.tabs':false,'documents.download':false,
@@ -45,7 +47,7 @@ function readerLayout(layout:Layout){
   return layout.tabs('never').removeBar(['annotate','shapes','insert','form','redact','measure','pager','outline']).addBar('main',{
     place:'bottom',
     start:[{id:'navigation',importance:5,items:['panel:thumbnails','panel:outline']}],
-    center:[{id:'study-tools',importance:3,titleKey:'study.tools',collapse:'menu',items:['tool:pointer','tool:free-text','tool:line','tool:square','tool:circle','tool:snapshot','history:undo','history:redo']}],
+    center:[{id:'study-tools',importance:3,titleKey:'study.tools',collapse:'menu',items:['tool:pointer','tool:highlight','tool:underline','tool:free-text','tool:line','tool:square','tool:circle','tool:snapshot','history:undo','history:redo']}],
     end:[{id:'zoom',importance:4,items:[{custom:'zoom',command:'menu:zoom',variants:['inline','button']}]},{id:'search',importance:3,items:['panel:search']}],
   }).addBar('outline-actions',{
     place:{panel:'outline'},
@@ -57,11 +59,11 @@ function readerLayout(layout:Layout){
   }).panel('thumbnails',{present:{compact:'overlay',medium:'overlay',expanded:'dock'}}).panel('outline',{present:{compact:'overlay',medium:'overlay',expanded:'dock'}}).add('study:quote-text',{to:'selection',group:'selection'}).add('study:quote-region',{to:'snapshot',group:'snapshot'})
 }
 type ReaderAppState={isComposing:()=>boolean;focusQuestion:()=>void;canFocusQuestion:()=>boolean;quoteRegion:()=>void;canQuoteRegion:()=>boolean}
-const hiddenTools = ['tool:insert-text','tool:replace-text','tool:callout','tool:arrow','tool:polyline','tool:polygon','tool:cloud','tool:ink','tool:ink-highlight','tool:note','tool:link','tool:highlight','tool:underline','tool:strikeout','tool:squiggly']
+const hiddenTools = ['tool:insert-text','tool:replace-text','tool:callout','tool:arrow','tool:polyline','tool:polygon','tool:cloud','tool:ink','tool:ink-highlight','tool:note','tool:link','tool:strikeout','tool:squiggly']
 const commands:ViewerConfig<ReaderAppState>['commands'] = [
   {id:'panel:outline',visible:context=>context.viewer.documents.getActive()?.status==='ready',enabled:context=>context.viewer.documents.getActive()?.status==='ready'},
   ...hiddenTools.map(id=>({id,visible:()=>false,enabled:()=>false})),
-  ...['free-text','line','square','circle','snapshot'].map((tool):CommandDefinition<ReaderAppState>=>({
+  ...['highlight','underline','free-text','line','square','circle','snapshot'].map((tool):CommandDefinition<ReaderAppState>=>({
     id:'tool:'+tool,
     ...(tool==='snapshot'?{label:'框选区域',labelKey:'study.region'}:{iconAccent:()=>null}),
     run:async context=>{
@@ -103,6 +105,13 @@ function DocumentReader(props:EmbedPdfReaderProps){
   const [exporting,setExporting]=useState(false)
   const [downloadError,setDownloadError]=useState('')
   const [confirmRegenerateOpen,setConfirmRegenerateOpen]=useState(false)
+  const [notesDrawerOpen,setNotesDrawerOpen]=useState(false)
+  const [notesAuthorFilter,setNotesAuthorFilter]=useState<'all'|'user'|'agent'>('all')
+  const [allPagesAnnotations,setAllPagesAnnotations]=useState<Array<{page:number;annotations:PdfAnnotation[]}>>([])
+  const [loadingNotes,setLoadingNotes]=useState(false)
+  const [savingNotesMd,setSavingNotesMd]=useState(false)
+  const [savedNotesSourceId,setSavedNotesSourceId]=useState<string|null>(null)
+  const [notesError,setNotesError]=useState('')
   const root=useRef<HTMLElement>(null)
   const viewerElement=useRef<EmbedPdfViewerElement|null>(null)
   const viewerRef=useRef<Viewer|null>(null)
@@ -332,6 +341,65 @@ function DocumentReader(props:EmbedPdfReaderProps){
     }catch(reason){if(alive.current&&!controller.signal.aborted)setDownloadError(reason instanceof Error?reason.message:t('pdf.exportFailed'))}
     finally{exportBusy.current=false;if(alive.current)setExporting(false);if(exportAbort.current===controller)exportAbort.current=null}
   }
+  useEffect(()=>{
+    if(!notesDrawerOpen)return
+    const controller=new AbortController()
+    setLoadingNotes(true);setNotesError('')
+    fetch('/api/courses/'+encodeURIComponent(courseId)+'/pdf-annotations?'+new URLSearchParams({sourceId:source.id,all:'1'}),{signal:controller.signal})
+      .then(async res=>{const value=await res.json();if(!res.ok)throw new Error(value.error||tCurrent('pdf.annotationSyncFailed'));return value})
+      .then(value=>{if(!controller.signal.aborted)setAllPagesAnnotations(Array.isArray(value.pages)?value.pages:[])})
+      .catch(err=>{if(err.name!=='AbortError'&&!controller.signal.aborted)setNotesError(err.message||tCurrent('pdf.annotationSyncFailed'))})
+      .finally(()=>{if(!controller.signal.aborted)setLoadingNotes(false)})
+    return()=>controller.abort()
+  },[notesDrawerOpen,courseId,source.id,annotations.status,annotationUpdates?.revision])
+
+  const filteredAnnotationPages=useMemo(()=>allPagesAnnotations.map(group=>({
+    page:group.page,
+    annotations:group.annotations.filter(a=>notesAuthorFilter==='all'||(notesAuthorFilter==='agent'?a.author==='agent':a.author!=='agent')),
+  })).filter(group=>group.annotations.length>0),[allPagesAnnotations,notesAuthorFilter])
+
+  const totalAnnotationCount=useMemo(()=>allPagesAnnotations.reduce((sum,g)=>sum+g.annotations.length,0),[allPagesAnnotations])
+
+  const annotationKindLabel=(kind:PdfAnnotation['kind'])=>{
+    if(kind==='highlight')return t('pdf.annotKind.highlight')
+    if(kind==='underline')return t('pdf.annotKind.underline')
+    if(kind==='text')return t('pdf.annotKind.text')
+    if(kind==='line')return t('pdf.annotKind.line')
+    if(kind==='rectangle')return t('pdf.annotKind.rectangle')
+    return t('pdf.annotKind.ellipse')
+  }
+
+  async function exportAnnotationsAsNote(){
+    if(savingNotesMd||!filteredAnnotationPages.length)return
+    setSavingNotesMd(true);setNotesError('');setSavedNotesSourceId(null)
+    try{
+      const baseName=source.name.replace(/\.pdf$/i,'')
+      const lines:string[]=[`# ${baseName} · ${t('pdf.annotationsTitle')}`,'']
+      for(const group of filteredAnnotationPages){
+        lines.push(`## ${t('sidebar.pageNumber',{page:group.page})}`,'')
+        for(const item of group.annotations){
+          const who=item.author==='agent'?t('pdf.annotAuthorAgent'):t('pdf.annotAuthorUser')
+          const kindLabel=annotationKindLabel(item.kind)
+          const bodyText='text' in item&&item.text?.trim()?item.text.trim():''
+          lines.push(`- **[${kindLabel} · ${who}]** ${bodyText||t('pdf.annotVisualMark')} ([P${group.page}](study-source:${source.id}#page=${group.page}))`)
+        }
+        lines.push('')
+      }
+      const res=await fetch('/api/courses/'+encodeURIComponent(courseId)+'/notes',{
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({title:`${baseName}-${t('pdf.annotationsNoteSuffix')}`,content:lines.join('\n'),folder:'笔记'}),
+      })
+      const value=await res.json()
+      if(!res.ok)throw new Error(value.error||t('msg.saveNoteFailed'))
+      setSavedNotesSourceId(value.sourceId)
+      props.onNoteSaved?.(value.sourceId)
+    }catch(err:any){
+      setNotesError(err?.message||t('msg.saveNoteFailed'))
+    }finally{
+      setSavingNotesMd(false)
+    }
+  }
   const askSelectionLabel=regionSelection?t('pdf.askRegion'):t('pdf.askSelection')
   const outlineActionsBar=<div className="embed-pdf-outline-actions">
     <button
@@ -359,6 +427,7 @@ function DocumentReader(props:EmbedPdfReaderProps){
         <span className="embed-pdf-reader-page-count">/ {pageCount||'—'}</span>
         <button type="button" className="embed-pdf-reader-icon" aria-label={t('pdf.nextPage')} title={t('pdf.nextPage')} disabled={!pageCount||page>=pageCount} onClick={()=>navigate((viewer?.tryGet('stage')?.getCurrentPageIndex()??page-1)+2)}><ChevronRight size={17}/></button>
       </form>
+      <button type="button" className={'embed-pdf-reader-icon'+(notesDrawerOpen?' is-active':'')} aria-label={t('pdf.annotationsPanel')} aria-expanded={notesDrawerOpen} title={t('pdf.annotationsPanel')} onClick={()=>setNotesDrawerOpen(v=>!v)}><Highlighter size={16}/></button>
       <div className="embed-pdf-reader-download" ref={downloadMenu} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node))setDownloadOpen(false)}}>
         <button type="button" className="embed-pdf-reader-icon" ref={downloadTrigger} aria-label={t('pdf.download')} title={exporting?t('pdf.exporting'):t('pdf.download')} aria-haspopup="menu" aria-expanded={downloadOpen} onClick={()=>setDownloadOpen(open=>!open)}>{exporting?<LoaderCircle size={17} className="embed-pdf-reader-export-spinner"/>:<Download size={17}/>}</button>
         {downloadOpen&&<div className="embed-pdf-reader-download-menu" role="menu" aria-label={t('pdf.download')}>
@@ -383,6 +452,41 @@ function DocumentReader(props:EmbedPdfReaderProps){
           />
         </Panel>}
       </PDFViewer>
+      {notesDrawerOpen&&<aside className="embed-pdf-annotations-drawer" aria-label={t('pdf.annotationsPanel')}>
+        <header className="embed-pdf-annotations-head">
+          <strong>{t('pdf.annotationsTitle')}{totalAnnotationCount>0&&<small>{totalAnnotationCount}</small>}</strong>
+          <div className="embed-pdf-annotations-head-actions">
+            {filteredAnnotationPages.length>0&&<button type="button" className="embed-pdf-annotations-export-btn" disabled={savingNotesMd} onClick={()=>void exportAnnotationsAsNote()} title={t('pdf.exportAnnotationsToNoteTitle')}>
+              {savedNotesSourceId?<Check size={13}/>:<BookmarkPlus size={13}/>}
+              <span>{savingNotesMd?t('app.saving'):savedNotesSourceId?t('pdf.exportedAnnotationsToNote'):t('pdf.exportAnnotationsToNote')}</span>
+            </button>}
+            <button type="button" className="embed-pdf-reader-icon" aria-label={t('app.close')} onClick={()=>setNotesDrawerOpen(false)}><X size={15}/></button>
+          </div>
+        </header>
+        <div className="embed-pdf-annotations-filter" role="group" aria-label={t('pdf.annotationsFilterAria')}>
+          {(['all','user','agent'] as const).map(f=><button key={f} type="button" className={notesAuthorFilter===f?'is-active':undefined} aria-pressed={notesAuthorFilter===f} onClick={()=>setNotesAuthorFilter(f)}>{f==='all'?t('practice.filter.all'):f==='user'?t('pdf.annotAuthorUser'):t('pdf.annotAuthorAgent')}</button>)}
+        </div>
+        {notesError&&<p className="embed-pdf-annotations-error" role="alert">{notesError}</p>}
+        <div className="embed-pdf-annotations-list">
+          {loadingNotes&&!allPagesAnnotations.length?<div className="embed-pdf-annotations-empty"><span className="spinner"/>{t('app.loading')}</div>
+          :!filteredAnnotationPages.length?<p className="embed-pdf-annotations-empty">{t('pdf.annotationsEmpty')}</p>
+          :filteredAnnotationPages.map(group=><section key={group.page} className="embed-pdf-annotations-page">
+            <h4>{t('sidebar.pageNumber',{page:group.page})}</h4>
+            <ul>{group.annotations.map(item=><li key={item.id}>
+              <button type="button" className={'embed-pdf-annotation-row'+(group.page===page?' is-current-page':'')} onClick={()=>navigate(group.page)}>
+                <span className={'embed-pdf-annotation-swatch color-'+item.color} aria-hidden="true"/>
+                <span className="embed-pdf-annotation-meta">
+                  <span className="embed-pdf-annotation-tags">
+                    <strong>{annotationKindLabel(item.kind)}</strong>
+                    <small className={item.author==='agent'?'is-agent':undefined}>{item.author==='agent'?t('pdf.annotAuthorAgent'):t('pdf.annotAuthorUser')}</small>
+                  </span>
+                  {'text' in item&&item.text?.trim()?<span className="embed-pdf-annotation-text">{item.text.trim()}</span>:<span className="embed-pdf-annotation-text is-muted">{t('pdf.annotVisualMark')}</span>}
+                </span>
+              </button>
+            </li>)}</ul>
+          </section>)}
+        </div>
+      </aside>}
     </div>
     {(error||downloadError||annotations.status==='error')&&<div className="embed-pdf-reader-error" role="status"><span>{error||downloadError||annotations.error}</span>{annotations.status==='error'&&<button type="button" onClick={annotations.retry}>{t('pdf.retrySave')}</button>}{error&&onViewerError&&<button type="button" onClick={onViewerError}>{t('pdf.useLegacyReader')}</button>}</div>}
     {confirmRegenerateOpen&&createPortal(<div className="pdf-outline-confirm-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)setConfirmRegenerateOpen(false)}}>

@@ -4,13 +4,17 @@ import {boundPdfSelection} from '../shared/pdf-selection.mjs'
 import {boundPdfRegion} from '../shared/pdf-markup.mjs'
 import React,{lazy,memo,Suspense,useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {Plus,ArrowUp,ArrowDown,Square,PanelLeft,PanelRight,ChevronDown,Paperclip,Settings,X,FileText,FolderOpen,Presentation,MessageSquarePlus,Download} from 'lucide-react'
+import {Plus,ArrowUp,ArrowDown,Square,PanelLeft,PanelRight,ChevronDown,ChevronUp,Paperclip,Settings,X,FileText,FolderOpen,Presentation,MessageSquarePlus,Download,Search,Command} from 'lucide-react'
 import {Markdown} from './Markdown'
 import {MarkdownReader} from './MarkdownReader'
 import {HtmlReader} from './HtmlReader'
+import {EpubReader} from './EpubReader'
+import {MediaReader} from './MediaReader'
+import {PracticeDeckReader,type PracticeDeckMode} from './PracticeDeckReader'
+import {CommandPalette,type StudyMode} from './CommandPalette'
 import {notifyStudyChanged,studyApi,syncCourseLearning} from './StudyComponents'
 import type {CanvasSpec,OpenCanvasMeta,SavedCanvas} from './study-types'
-import {isHtmlSource,isMarkdownSource,isPdfSource} from './source-types'
+import {isEpubSource,isHtmlSource,isImageSource,isMarkdownSource,isPdfSource,isSpreadsheetSource} from './source-types'
 import {ConversationMessages,type ConversationMessage as Message,type MessageAttachment as Attachment} from './ConversationMessages'
 import {useEventCallback} from './useEventCallback'
 import {waitForStudySubmissions} from './study-submissions'
@@ -52,6 +56,10 @@ type Reading=
  |{kind:'pdf';source:Source;page:number;pages?:number}
  |{kind:'markdown';source:Source}
  |{kind:'html';source:Source}
+ |{kind:'epub';source:Source;section:number}
+ |{kind:'image';source:Source}
+ |{kind:'spreadsheet';source:Source}
+ |{kind:'practice';mode:PracticeDeckMode;unit?:string}
  |{kind:'canvas';canvas:CanvasSpec;savedCanvas?:SavedCanvas;threadId?:string;itemId?:string}
 type PdfSelection=PdfTextSelection|PdfRegionSelection
 type PdfAnnotationUpdate={courseId:string;sourceId:string;page:number;revision:number}
@@ -61,10 +69,10 @@ const EmbeddedPdfReader=lazy(()=>import('./EmbedPdfReader').then(module=>({defau
 function LegacyFallbackReader(props:PdfReaderProps){
  return <LegacyPdfReader {...props} annotationReadOnly/>
 }
-const CoursePdfReader=memo(function CoursePdfReader({annotationUpdates,outlineUpdates,onFocusQuestion,...props}:PdfReaderProps&{annotationUpdates?:PdfAnnotationUpdate;outlineUpdates?:PdfOutlineUpdate;onFocusQuestion?:()=>void}){
+const CoursePdfReader=memo(function CoursePdfReader({annotationUpdates,outlineUpdates,onFocusQuestion,onNoteSaved,...props}:PdfReaderProps&{annotationUpdates?:PdfAnnotationUpdate;outlineUpdates?:PdfOutlineUpdate;onFocusQuestion?:()=>void;onNoteSaved?:()=>void}){
  const [fallback,setFallback]=useState(false)
  const handleViewerError=useCallback(()=>setFallback(true),[])
- return <Suspense fallback={null}>{fallback?<LegacyFallbackReader {...props} annotationUpdates={annotationUpdates} outlineUpdates={outlineUpdates}/>:<EmbeddedPdfReader {...props} annotationUpdates={annotationUpdates} outlineUpdates={outlineUpdates} onFocusQuestion={onFocusQuestion} onViewerError={handleViewerError}/>}</Suspense>
+ return <Suspense fallback={null}>{fallback?<LegacyFallbackReader {...props} annotationUpdates={annotationUpdates} outlineUpdates={outlineUpdates}/>:<EmbeddedPdfReader {...props} annotationUpdates={annotationUpdates} outlineUpdates={outlineUpdates} onFocusQuestion={onFocusQuestion} onNoteSaved={onNoteSaved} onViewerError={handleViewerError}/>}</Suspense>
 })
 function pdfSelectionPreview(text:string){
  const characters=Array.from(text.replace(/\s+/g,' ').trim())
@@ -88,6 +96,11 @@ function App(){
  const [preset,setPreset]=useState<ThinkingPreset>(()=>restoreThinkingPreset(localStorage.getItem(PRESET_STORAGE_KEY),localStorage.getItem(LEGACY_EFFORT_STORAGE_KEY)))
  const [presetConfigs,setPresetConfigs]=useState<ThinkingPresetConfigs>(()=>{try{return normalizePresetConfigs(JSON.parse(localStorage.getItem(PRESET_CONFIGS_STORAGE_KEY)||'null'))}catch{return normalizePresetConfigs(null)}})
  const [threadId,setThreadId]=useState<string|null>(null),[messages,setMessages]=useState<Message[]>([]),[loadingCourse,setLoadingCourse]=useState(true)
+ const [studyMode,setStudyMode]=useState<StudyMode>('explain')
+ const [courseSources,setCourseSources]=useState<Source[]>([])
+ const [paletteOpen,setPaletteOpen]=useState(false)
+ const [chatSearchOpen,setChatSearchOpen]=useState(false),[chatSearchQuery,setChatSearchQuery]=useState(''),[chatSearchIndex,setChatSearchIndex]=useState(0)
+ const chatSearchInput=useRef<HTMLInputElement>(null)
  const [leftTab,setLeftTab]=useState<ContextTab>('courseware'),[leftOpen,setLeftOpen]=useState(()=>localStorage.getItem('study-studio:left-open')!=='false'),[focusSource,setFocusSource]=useState<{id:string;page?:number}|undefined>()
  const [reading,setReading]=useState<Reading|null>(null),[readerVisible,setReaderVisible]=useState(false),[openingPdf,setOpeningPdf]=useState(false)
  const [pdfAnnotationUpdate,setPdfAnnotationUpdate]=useState<PdfAnnotationUpdate>()
@@ -204,7 +217,7 @@ function App(){
  }
  function handleSourcesDeleted(deletedCourseId:string,deletedSourceIds:string[],deletedAttachmentIds:string[]){
   if(deletedCourseId===activeCourse.current){
-   if(readingRef.current&&readingRef.current.kind!=='canvas'&&deletedSourceIds.includes(readingRef.current.source.id)){
+   if(readingRef.current&&'source' in readingRef.current&&deletedSourceIds.includes(readingRef.current.source.id)){
     clearPdfSelection();++readerSequence.current;readingRef.current=null;setReading(null);setReaderVisible(false);setOpeningPdf(false)
    }
    if(deletedAttachmentIds.length)setPendingFiles(old=>old.filter(file=>!deletedAttachmentIds.includes(file.id)))
@@ -214,12 +227,16 @@ function App(){
  }
  function handleSourceRenamed(renamedCourseId:string,updatedSource:ManagedSource){
   const current=readingRef.current
-  if(renamedCourseId===activeCourse.current&&current&&current.kind!=='canvas'&&current.source.id===updatedSource.id){
+  if(renamedCourseId===activeCourse.current&&current&&'source' in current&&current.source.id===updatedSource.id){
    const nextSource={...current.source,name:updatedSource.name,relativePath:updatedSource.relativePath,folder:updatedSource.folder,category:updatedSource.category,kind:updatedSource.kind,mime:updatedSource.mime}
    let next:Reading|null=null
    if(current.kind==='pdf')next={...current,source:nextSource}
+   else if(current.kind==='epub'&&isEpubSource(nextSource))next={...current,source:nextSource}
    else if(isHtmlSource(nextSource))next={kind:'html',source:nextSource}
    else if(isMarkdownSource(nextSource))next={kind:'markdown',source:nextSource}
+   else if(isEpubSource(nextSource))next={kind:'epub',source:nextSource,section:1}
+   else if(isImageSource(nextSource))next={kind:'image',source:nextSource}
+   else if(isSpreadsheetSource(nextSource))next={kind:'spreadsheet',source:nextSource}
    readingRef.current=next;setReading(next)
    if(!next)setReaderVisible(false)
   }
@@ -287,7 +304,63 @@ function App(){
   api('/courses').then(value=>{if(!alive)return;setCourses(value.courses);const saved=localStorage.getItem('study-studio:active-course');void activateCourse(value.courses.some((c:Course)=>c.id===saved)?saved!:value.courses[0]?.id||'general')}).catch(e=>{if(alive){setError(e.message);setLoadingCourse(false)}})
   return ()=>{alive=false;activation.current++;events.current?.close();resetFinalOutput(false)}
  },[])
- useEffect(()=>{const resize=()=>setScreenWidth(innerWidth),escape=(e:KeyboardEvent)=>{if(e.key==='Escape'){if(previewAttachment){setPreviewAttachment(null);return}if(!document.querySelector('[aria-modal="true"]')){if(innerWidth<900)setReaderVisible(false);if(innerWidth<1000)setLeftOpen(false);setAdding(false)}}};window.addEventListener('resize',resize);window.addEventListener('keydown',escape);return()=>{window.removeEventListener('resize',resize);window.removeEventListener('keydown',escape)}},[previewAttachment])
+ const chatSearchMatches=useMemo(()=>{
+  const q=chatSearchQuery.trim().toLowerCase()
+  if(!chatSearchOpen||!q)return []
+  return messages.filter(m=>m.text.toLowerCase().includes(q)).map(m=>m.id)
+ },[chatSearchOpen,chatSearchQuery,messages])
+ const chatSearchMatchSet=useMemo(()=>new Set(chatSearchMatches),[chatSearchMatches])
+ const activeChatSearchId=chatSearchOpen&&chatSearchMatches.length?chatSearchMatches[Math.min(chatSearchIndex,chatSearchMatches.length-1)]:null
+ useEffect(()=>{setChatSearchIndex(0)},[chatSearchQuery,courseId])
+ useEffect(()=>{
+  if(!activeChatSearchId||!conversationScroller.current)return
+  const escaped=typeof CSS!=='undefined'&&CSS.escape?CSS.escape(activeChatSearchId):activeChatSearchId.replace(/"/g,'\\"')
+  conversationScroller.current.querySelector<HTMLElement>(`[data-message-id="${escaped}"]`)?.scrollIntoView({behavior:'smooth',block:'center'})
+ },[activeChatSearchId])
+ function openChatSearch(){
+  setChatSearchOpen(true)
+  requestAnimationFrame(()=>{chatSearchInput.current?.focus();chatSearchInput.current?.select()})
+ }
+ function stepChatSearch(delta:number){
+  if(!chatSearchMatches.length)return
+  setChatSearchIndex(i=>(i+delta+chatSearchMatches.length)%chatSearchMatches.length)
+ }
+ async function changeStudyMode(next:StudyMode){
+  if(next===studyMode)return
+  setStudyMode(next)
+  const targetCourse=activeCourse.current
+  try{await api('/courses/'+encodeURIComponent(targetCourse)+'/mode',{mode:next})}
+  catch(e:any){if(activeCourse.current===targetCourse)setError(e.message)}
+ }
+ async function revealCourseFolder(){
+  try{await api('/courses/'+encodeURIComponent(activeCourse.current)+'/reveal-folder',{})}
+  catch(e:any){setError(e.message)}
+ }
+
+ useEffect(()=>{
+  const resize=()=>setScreenWidth(innerWidth)
+  const onKey=(e:KeyboardEvent)=>{
+   const mod=e.metaKey||e.ctrlKey
+   if(mod&&!e.altKey&&e.key.toLowerCase()==='k'){
+    e.preventDefault();setPaletteOpen(v=>!v);return
+   }
+   if(mod&&!e.altKey&&e.key==='\\'){
+    e.preventDefault();setLeftOpen(v=>!v);return
+   }
+   if(mod&&!e.altKey&&e.key.toLowerCase()==='f'){
+    if(document.querySelector('[aria-modal="true"]'))return
+    e.preventDefault();openChatSearch();return
+   }
+   if(e.key==='Escape'){
+    if(paletteOpen){setPaletteOpen(false);return}
+    if(chatSearchOpen){setChatSearchOpen(false);setChatSearchQuery('');return}
+    if(previewAttachment){setPreviewAttachment(null);return}
+    if(!document.querySelector('[aria-modal="true"]')){if(innerWidth<900)setReaderVisible(false);if(innerWidth<1000)setLeftOpen(false);setAdding(false)}
+   }
+  }
+  window.addEventListener('resize',resize);window.addEventListener('keydown',onKey)
+  return()=>{window.removeEventListener('resize',resize);window.removeEventListener('keydown',onKey)}
+ },[previewAttachment,paletteOpen,chatSearchOpen])
  useEffect(()=>{
   if(!draggingFiles)return
   const clear=()=>{setDraggingFiles(false);setActiveDropZone(null)}
@@ -342,7 +415,7 @@ function App(){
   if(activeCourse.current!==id){setFocusSource(undefined)}
   clearPdfSelection()
   const readerSeq=++readerSequence.current;readingRef.current=null;setReading(null);setReaderVisible(false);setOpeningPdf(false)
-  turnOutputs.current.clear();activeCourse.current=id;setCourseId(id);localStorage.setItem('study-studio:active-course',id);setThreadId(null);setMessages([]);setPendingFiles([]);setPreviewAttachment(null);setSkippedCourseware([]);setError('');setProgress('');setInput('');setLoadingCourse(true)
+  turnOutputs.current.clear();activeCourse.current=id;setCourseId(id);localStorage.setItem('study-studio:active-course',id);setThreadId(null);setMessages([]);setCourseSources([]);setChatSearchOpen(false);setChatSearchQuery('');setPendingFiles([]);setPreviewAttachment(null);setSkippedCourseware([]);setError('');setProgress('');setInput('');setLoadingCourse(true)
   try{
    const value=await api('/courses/'+encodeURIComponent(id)+'/conversation',model?{model}:{})
    if(seq!==activation.current)return
@@ -350,6 +423,8 @@ function App(){
    if(seq!==activation.current)return
    if(threadResult.status==='rejected')throw threadResult.reason
    setThreadId(value.threadId);setMessages(restoreMessages(threadResult.value.thread))
+   const serverMode=threadResult.value.thread?.mode
+   setStudyMode(serverMode==='practice'||serverMode==='review'?serverMode:'explain')
    if(readerSeq===readerSequence.current){
     if(readerResult.status==='fulfilled'&&readerResult.value.reader){const r=readerResult.value.reader;if(r.source){const next:Reading={kind:'pdf',source:r.source,page:r.page,pages:r.pages};readingRef.current=next;setReading(next);setReaderVisible(true);if(innerWidth<1100)setLeftOpen(false)}}
     else if(readerResult.status==='rejected')setError(tCurrent('course.lastPdfUnavailable'))
@@ -371,10 +446,12 @@ function App(){
    ...(selected&&'text' in selected?{selectedText:selected.text}:{}),
    ...(selected&&'region' in selected?{selectedRegion:selected.region}:{})
   }:null
-  const activeDocument=readingAtSend&&readingAtSend.kind!=='pdf'
+  const activeDocument=readingAtSend&&readingAtSend.kind!=='pdf'&&readingAtSend.kind!=='practice'
    ?(readingAtSend.kind==='canvas'
      ?{kind:'canvas',title:readingAtSend.canvas.title}
-     :{kind:readingAtSend.kind,sourceId:readingAtSend.source.id})
+     :readingAtSend.kind==='epub'
+      ?{kind:'epub',sourceId:readingAtSend.source.id,section:readingAtSend.section}
+      :{kind:readingAtSend.kind,sourceId:readingAtSend.source.id})
    :undefined
   const draftBeforeSave=input
   busyRef.current=true;setBusy(true);setError('');setProgress(tCurrent('progress.savingAnswers'))
@@ -385,7 +462,7 @@ function App(){
   if(optimisticId){setInput(current=>current===draftBeforeSave?'':current);setPendingFiles(current=>current.filter(file=>!attached.some(sent=>sent.id===file.id)));setMessages(old=>[...old,{id:optimisticId,role:'user',text:text.trim(),attachments:attached}])}
   try{
    if(activeThread.current!==threadId||!events.current)await connect(threadId)
-   const value=await api('/turn',{threadId,text:text.trim(),attachmentIds:attached.map(a=>a.id),...(action?{action}:{}),model:turnModel,effort,reader,...(activeDocument?{activeDocument}:{})})
+   const value=await api('/turn',{threadId,text:text.trim(),attachmentIds:attached.map(a=>a.id),...(action?{action}:{}),mode:studyMode,model:turnModel,effort,reader,...(activeDocument?{activeDocument}:{})})
    if(value.threadId&&value.threadId!==threadId){setThreadId(value.threadId);if(activeThread.current===threadId)activeThread.current=value.threadId}
    if(selected&&pdfSelectionRef.current===selected)clearPdfSelection()
    if(busyRef.current)setTurnId(value.turnId)
@@ -482,12 +559,47 @@ function App(){
    readingRef.current=next;setReading(next);setReaderVisible(true);setFocusSource(undefined);if(options?.collapseLeft||innerWidth<1100)setLeftOpen(false);refresh()
   }catch(e:any){if(seq===readerSequence.current)setError(e.message)}finally{if(seq===readerSequence.current)setOpeningPdf(false)}
  }
- function openDocument(source:Source,options?:{collapseLeft?:boolean}){
-  if(!isMarkdownSource(source)&&!isHtmlSource(source))return
+ function openDocument(source:Source,page?:number,options?:{collapseLeft?:boolean}){
+  let next:Reading|null=null
+  if(isHtmlSource(source))next={kind:'html',source}
+  else if(isMarkdownSource(source))next={kind:'markdown',source}
+  else if(isEpubSource(source))next={kind:'epub',source,section:page&&page>=1?page:1}
+  else if(isImageSource(source))next={kind:'image',source}
+  else if(isSpreadsheetSource(source))next={kind:'spreadsheet',source}
+  if(!next)return
   ++readerSequence.current;setOpeningPdf(false);setError('');clearPdfSelection()
-  const next:Reading={kind:isHtmlSource(source)?'html':'markdown',source}
   readingRef.current=next;setReading(next);setReaderVisible(true);setFocusSource(undefined)
   if(options?.collapseLeft||innerWidth<1100)setLeftOpen(false)
+ }
+ function openPracticeDeck(mode:PracticeDeckMode='due',unit?:string){
+  ++readerSequence.current;setOpeningPdf(false);setError('');clearPdfSelection()
+  const next:Reading={kind:'practice',mode,unit}
+  readingRef.current=next;setReading(next);setReaderVisible(true);setFocusSource(undefined)
+  if(innerWidth<1100)setLeftOpen(false)
+ }
+ async function openCourseEvent(targetCourseId:string,sourceId?:string,page?:number){
+  if(targetCourseId===activeCourse.current){
+   if(sourceId)await openSource(sourceId,page)
+   return
+  }
+  if(busyRef.current||uploading){setError(tCurrent('app.waitForBusy'));return}
+  await activateCourse(targetCourseId)
+  if(sourceId){
+   setFocusSource({id:sourceId,page})
+   setLeftTab('sources')
+   setLeftOpen(true)
+  }
+ }
+ function quoteDocumentSelection(source:Source,excerpt:string){
+  const quoteBlock=tCurrent('composer.quoteDocExcerpt',{name:source.name,excerpt})
+  setInput(prev=>prev.trim()?`${prev.trimEnd()}\n\n${quoteBlock}`:quoteBlock)
+  if(innerWidth<900)setReaderVisible(false)
+  composerInput.current?.focus({preventScroll:true})
+ }
+ function askAboutEpub(source:Source,section?:number,title?:string){
+  setInput(prev=>prev.trim()?prev:tCurrent('composer.askEpubPrefix',{name:source.name,section:section||1,title:title||''}))
+  if(innerWidth<900)setReaderVisible(false)
+  composerInput.current?.focus({preventScroll:true})
  }
  function openCanvasInReader(canvas:CanvasSpec,meta?:OpenCanvasMeta){
   ++readerSequence.current;setOpeningPdf(false);setError('');clearPdfSelection()
@@ -547,7 +659,7 @@ function App(){
    const source=value.sources.find((s:Source)=>s.id===id)
    if(!source)throw Error(tCurrent('composer.sourceUnavailable'))
    if(isPdfSource(source))await openCourseware(source,page)
-   else if(isMarkdownSource(source)||isHtmlSource(source))openDocument(source)
+   else if(isMarkdownSource(source)||isHtmlSource(source)||isEpubSource(source)||isImageSource(source)||isSpreadsheetSource(source))openDocument(source,page)
    else{setFocusSource({id,page});setLeftTab('sources');setLeftOpen(true);if(innerWidth<1000)setReaderVisible(false)}
   }catch(e:any){if(seq===activation.current&&activeCourse.current===course)setError(e.message)}
  }
@@ -582,7 +694,9 @@ function App(){
  const onManageMaterials=useEventCallback(()=>showSettings('materials'))
  const onManagePractice=useEventCallback(()=>showSettings('practice'))
  const onSidebarOpenCourseware=useEventCallback((source:Source,page?:number)=>{void openCourseware(source,page,{collapseLeft:true})})
- const onSidebarOpenDocument=useEventCallback((source:Source)=>{openDocument(source,{collapseLeft:true})})
+ const onSidebarOpenDocument=useEventCallback((source:Source,page?:number)=>{openDocument(source,page,{collapseLeft:true})})
+ const onSidebarOpenPracticeDeck=useEventCallback((mode:PracticeDeckMode,unit?:string)=>{openPracticeDeck(mode,unit)})
+ const onSidebarOpenCourseEvent=useEventCallback((targetCourseId:string,sourceId?:string,page?:number)=>{void openCourseEvent(targetCourseId,sourceId,page)})
  const onSidebarDraftMessage=useEventCallback((text:string)=>{setInput(text);if(innerWidth<1000)setLeftOpen(false);if(innerWidth<900)setReaderVisible(false);composerInput.current?.focus()})
  const onPdfPageChange=useEventCallback(changePage)
  const onCloseReader=useEventCallback(closeReader)
@@ -631,31 +745,53 @@ function App(){
  }
  function resizeKey(event:React.KeyboardEvent<HTMLDivElement>,side:'left'|'right'){if(!['ArrowLeft','ArrowRight'].includes(event.key))return;event.preventDefault();const change=event.key==='ArrowRight'?20:-20;if(side==='left')setLeftWidth(value=>{const next=Math.max(220,Math.min(420,value+change));localStorage.setItem('study-studio:left-width',String(next));return next});else setPdfWidth(value=>{const next=Math.max(360,Math.min(Math.max(360,screenWidth-(leftOpen?actualLeftWidth:0)-340),value-change));localStorage.setItem('study-studio:pdf-width',String(next));return next})}
 
- const currentReadingSourceId=reading&&reading.kind!=='canvas'?reading.source.id:undefined
- const readerToggleLabel=reading?.kind==='pdf'?t('topbar.readerKind.pdf'):reading?.kind==='markdown'?t('topbar.readerKind.markdown'):reading?.kind==='html'?t('topbar.readerKind.html'):t('topbar.readerKind.canvas')
+ const currentReadingSourceId=reading&&'source' in reading?reading.source.id:undefined
+ const readerToggleLabel=reading?.kind==='pdf'?t('topbar.readerKind.pdf'):reading?.kind==='markdown'?t('topbar.readerKind.markdown'):reading?.kind==='html'?t('topbar.readerKind.html'):reading?.kind==='epub'?t('topbar.readerKind.epub'):reading?.kind==='image'?t('topbar.readerKind.image'):reading?.kind==='spreadsheet'?t('topbar.readerKind.spreadsheet'):reading?.kind==='practice'?t('topbar.readerKind.practice'):t('topbar.readerKind.canvas')
  const composerPlaceholder=reading?.kind==='pdf'
   ?t('composer.placeholder.pdf')
   :reading?.kind==='markdown'
    ?t('composer.placeholder.markdown')
-   :reading?.kind==='html'||reading?.kind==='canvas'
-    ?t('composer.placeholder.interactive')
-    :t('composer.placeholder.default')
+   :reading?.kind==='epub'
+    ?t('composer.placeholder.epub')
+    :reading?.kind==='image'||reading?.kind==='spreadsheet'
+     ?t('composer.placeholder.media')
+     :reading?.kind==='practice'
+      ?t('composer.placeholder.practice')
+      :reading?.kind==='html'||reading?.kind==='canvas'
+       ?t('composer.placeholder.interactive')
+       :t('composer.placeholder.default')
  const currentCourseName=courseDisplayName(course)
  const sidebarPrimaryZone:DropZone=leftTab==='courseware'?'courseware':'sources'
  const sidebarSecondaryZone:DropZone=sidebarPrimaryZone==='courseware'?'sources':'courseware'
  const clearDragState=()=>{setDraggingFiles(false);setActiveDropZone(null)}
 
- return <div className={'studio-shell'+(draggingFiles?' is-dragging-files':'')} onDragOverCapture={e=>{if((e.target as HTMLElement).closest?.('[data-study-answer-input],.settings-backdrop'))clearDragState()}} onDropCapture={e=>{if((e.target as HTMLElement).closest?.('[data-study-answer-input],.settings-backdrop'))clearDragState()}} onDragOver={e=>{if(settingsOpen||(e.target as HTMLElement).closest?.('.settings-backdrop,[data-study-answer-input]'))return;if(Array.from(e.dataTransfer.types||[]).includes('Files')){e.preventDefault();e.dataTransfer.dropEffect='copy';if(!draggingFiles)setDraggingFiles(true);const nextZone=resolveDropZone(e.target,{leftOpen,leftTab});setActiveDropZone(prev=>prev===nextZone?prev:nextZone)}}} onDragLeave={e=>{if(!e.relatedTarget||!e.currentTarget.contains(e.relatedTarget as Node))clearDragState()}} onDrop={e=>{if(settingsOpen||(e.target as HTMLElement).closest?.('.settings-backdrop,[data-study-answer-input]'))return;e.preventDefault();const zone=resolveDropZone(e.target,{leftOpen,leftTab});clearDragState();void upload(e.dataTransfer.files,zone)}}>
+ return <div className={'studio-shell'+(draggingFiles?' is-dragging-files':'')} onDragOverCapture={e=>{if((e.target as HTMLElement).closest?.('[data-study-answer-input],.settings-backdrop'))clearDragState()}} onDropCapture={e=>{if((e.target as HTMLElement).closest?.('[data-study-answer-input],.settings-backdrop'))clearDragState()}} onDragOver={e=>{if(settingsOpen||paletteOpen||(e.target as HTMLElement).closest?.('.settings-backdrop,[data-study-answer-input]'))return;if(Array.from(e.dataTransfer.types||[]).includes('Files')){e.preventDefault();e.dataTransfer.dropEffect='copy';if(!draggingFiles)setDraggingFiles(true);const nextZone=resolveDropZone(e.target,{leftOpen,leftTab});setActiveDropZone(prev=>prev===nextZone?prev:nextZone)}}} onDragLeave={e=>{if(!e.relatedTarget||!e.currentTarget.contains(e.relatedTarget as Node))clearDragState()}} onDrop={e=>{if(settingsOpen||paletteOpen||(e.target as HTMLElement).closest?.('.settings-backdrop,[data-study-answer-input]'))return;e.preventDefault();const zone=resolveDropZone(e.target,{leftOpen,leftTab});clearDragState();void upload(e.dataTransfer.files,zone)}}>
   <input ref={fileInput} type="file" multiple className="sr-only" aria-label={t('topbar.uploadFilesAria')} onChange={e=>upload(e.target.files)}/>
   <div className="studio-primary">
-   <header className="studio-topbar"><div className="studio-header-left"><button className="icon-button" aria-label={leftOpen?t('topbar.collapseSidebar'):t('topbar.expandSidebar')} aria-expanded={leftOpen} onClick={()=>{setLeftOpen(!leftOpen);if(!leftOpen&&innerWidth<1000)setReaderVisible(false)}}><PanelLeft size={18}/></button><a className="studio-brand" href="/" onClick={e=>e.preventDefault()}><span>Study Studio</span></a><span className="studio-header-divider"/><label className={'studio-course-picker'+(!busy&&!uploading&&coursePickerFocusVisible?' is-focus-visible':'')} onPointerDown={e=>{if(!(e.target as HTMLElement).closest?.('.course-avatar')){coursePickerPointer.current=true;setCoursePickerFocusVisible(false)}}} onMouseDown={e=>{if(!(e.target as HTMLElement).closest?.('.course-avatar')){coursePickerPointer.current=true;setCoursePickerFocusVisible(false)}}}><span className="sr-only">{t('topbar.course')}</span>{!loadingCourse&&<CourseAvatar courseId={courseId} size={20}/>}<select aria-label={t('topbar.course')} value={courseId} onFocus={()=>{if(!coursePickerPointer.current)setCoursePickerFocusVisible(true)}} onBlur={()=>{coursePickerPointer.current=false;setCoursePickerFocusVisible(false)}} onKeyDown={e=>{if(e.key!=='Tab'&&e.key!=='Escape'){coursePickerPointer.current=false;setCoursePickerFocusVisible(true)}}} onChange={e=>{const next=e.target.value;if(coursePickerPointer.current)e.currentTarget.blur();void activateCourse(next)}} disabled={busy||uploading}>{courses.map(c=><option key={c.id} value={c.id}>{courseDisplayName(c)}</option>)}</select><ChevronDown size={13}/></label><button className="icon-button" aria-label={t('topbar.addCourse')} onClick={()=>setAdding(v=>!v)} disabled={busy||uploading||loadingCourse}><Plus size={16}/></button></div><div className="studio-header-right">{openingPdf&&<span className="studio-opening"><span className="spinner"/>{t('topbar.openingCourseware')}</span>}{reading&&!readerVisible&&<button className="reader-toggle" aria-label={readerVisible?t('topbar.collapseReader'):t('topbar.expandReader')} onClick={()=>{setReaderVisible(!readerVisible);if(innerWidth<1000)setLeftOpen(false)}}><PanelRight size={16}/><span>{readerToggleLabel}</span></button>}<button type="button" className="icon-button studio-settings-button" aria-label={t('topbar.settings')} title={t('topbar.settingsTitle')} onClick={()=>showSettings()}><Settings size={17}/></button><span className={'connection-dot '+(status?.authenticated?'online':'')} title={status?.authenticated?t('app.codexConnected'):t('app.codexConnecting')}/></div></header>
+   <header className="studio-topbar"><div className="studio-header-left"><button className="icon-button" aria-label={leftOpen?t('topbar.collapseSidebar'):t('topbar.expandSidebar')} aria-expanded={leftOpen} onClick={()=>{setLeftOpen(!leftOpen);if(!leftOpen&&innerWidth<1000)setReaderVisible(false)}}><PanelLeft size={18}/></button><a className="studio-brand" href="/" onClick={e=>e.preventDefault()}><span>Study Studio</span></a><span className="studio-header-divider"/><label className={'studio-course-picker'+(!busy&&!uploading&&coursePickerFocusVisible?' is-focus-visible':'')} onPointerDown={e=>{if(!(e.target as HTMLElement).closest?.('.course-avatar')){coursePickerPointer.current=true;setCoursePickerFocusVisible(false)}}} onMouseDown={e=>{if(!(e.target as HTMLElement).closest?.('.course-avatar')){coursePickerPointer.current=true;setCoursePickerFocusVisible(false)}}}><span className="sr-only">{t('topbar.course')}</span>{!loadingCourse&&<CourseAvatar courseId={courseId} size={20}/>}<select aria-label={t('topbar.course')} value={courseId} onFocus={()=>{if(!coursePickerPointer.current)setCoursePickerFocusVisible(true)}} onBlur={()=>{coursePickerPointer.current=false;setCoursePickerFocusVisible(false)}} onKeyDown={e=>{if(e.key!=='Tab'&&e.key!=='Escape'){coursePickerPointer.current=false;setCoursePickerFocusVisible(true)}}} onChange={e=>{const next=e.target.value;if(coursePickerPointer.current)e.currentTarget.blur();void activateCourse(next)}} disabled={busy||uploading}>{courses.map(c=><option key={c.id} value={c.id}>{courseDisplayName(c)}</option>)}</select><ChevronDown size={13}/></label><button className="icon-button" aria-label={t('topbar.addCourse')} onClick={()=>setAdding(v=>!v)} disabled={busy||uploading||loadingCourse}><Plus size={16}/></button></div><div className="studio-header-right">{openingPdf&&<span className="studio-opening"><span className="spinner"/>{t('topbar.openingCourseware')}</span>}{reading&&!readerVisible&&<button className="reader-toggle" aria-label={readerVisible?t('topbar.collapseReader'):t('topbar.expandReader')} onClick={()=>{setReaderVisible(!readerVisible);if(innerWidth<1000)setLeftOpen(false)}}><PanelRight size={16}/><span>{readerToggleLabel}</span></button>}<button type="button" className="topbar-command-btn" aria-label={t('cmd.openAria')} title={t('cmd.openTitle')} onClick={()=>setPaletteOpen(true)}><Command size={13}/><kbd>⌘K</kbd></button><button type="button" className="icon-button" aria-label={t('chatSearch.openAria')} title={t('chatSearch.openTitle')} onClick={openChatSearch}><Search size={16}/></button><button type="button" className="icon-button studio-settings-button" aria-label={t('topbar.settings')} title={t('topbar.settingsTitle')} onClick={()=>showSettings()}><Settings size={17}/></button><span className={'connection-dot '+(status?.authenticated?'online':'')} title={status?.authenticated?t('app.codexConnected'):t('app.codexConnecting')}/></div></header>
    {adding&&<form className="studio-course-add" onSubmit={addCourse}><input autoFocus aria-label={t('topbar.newCourseName')} placeholder={t('topbar.courseNamePlaceholder')} value={courseName} onChange={e=>setCourseName(e.target.value)} maxLength={80}/><button type="submit">{t('app.add')}</button><button type="button" aria-label={t('topbar.cancelAddCourse')} onClick={()=>setAdding(false)}><X size={15}/></button></form>}
    <main className="studio-body">
-    {leftOpen&&<button className="studio-left-scrim" aria-label={t('topbar.closeSidebarScrim')} onClick={()=>setLeftOpen(false)}/>}<AnimatedSidebar open={leftOpen} width={actualLeftWidth+5} side="left" keepMounted frameRef={leftFrameRef}><aside ref={leftPaneRef} className="studio-left" style={{width:actualLeftWidth}} data-drop-zone={leftOpen?sidebarPrimaryZone:undefined}><CourseContextPanel key={courseId} courseId={courseId} revision={revision} tab={leftTab} onTabChange={setLeftTab} onUpload={onSidebarUpload} onManageMaterials={onManageMaterials} onManagePractice={onManagePractice} uploadInProgress={uploading} skippedCourseware={skippedCourseware} onOpenCourseware={onSidebarOpenCourseware} onOpenDocument={onSidebarOpenDocument} onOpenCanvas={onOpenCanvas} currentSourceId={currentReadingSourceId} onAskAgent={askAgent} onDraftMessage={onSidebarDraftMessage} onChanged={refresh} renderMarkdown={renderMarkdown} focusSourceId={focusSource?.id} focusSourcePage={focusSource?.page}/>{draggingFiles&&leftOpen&&<div className={'zone-drop-overlay is-sidebar'+(activeDropZone===sidebarPrimaryZone?' is-active':'')} aria-hidden="true"><div className="zone-drop-card">{sidebarPrimaryZone==='courseware'?<Presentation size={24}/>:<FolderOpen size={24}/>}<strong>{sidebarPrimaryZone==='courseware'?t('drop.coursewareTitle',{course:currentCourseName}):t('drop.sourcesTitle',{course:currentCourseName})}</strong><span>{sidebarPrimaryZone==='courseware'?t('drop.coursewareDesc'):t('drop.sourcesDesc')}</span></div><div className={'drop-zone-pill'+(activeDropZone===sidebarSecondaryZone?' is-active':'')} data-drop-zone={sidebarSecondaryZone}>{sidebarSecondaryZone==='courseware'?<Presentation size={15}/>:<FolderOpen size={15}/>}<span>{sidebarSecondaryZone==='courseware'?t('drop.switchToCourseware'):t('drop.switchToSources')}</span></div></div>}</aside><div className="studio-resizer left" role="separator" aria-label={t('topbar.resizeLeft')} aria-orientation="vertical" aria-valuemin={220} aria-valuemax={420} aria-valuenow={actualLeftWidth} tabIndex={0} onPointerDown={e=>resizeStart(e,'left')} onPointerMove={resizeMove} onPointerUp={resizeEnd} onPointerCancel={resizeEnd} onKeyDown={e=>resizeKey(e,'left')} onDoubleClick={()=>setLeftWidth(280)}/></AnimatedSidebar>
+    {leftOpen&&<button className="studio-left-scrim" aria-label={t('topbar.closeSidebarScrim')} onClick={()=>setLeftOpen(false)}/>}<AnimatedSidebar open={leftOpen} width={actualLeftWidth+5} side="left" keepMounted frameRef={leftFrameRef}><aside ref={leftPaneRef} className="studio-left" style={{width:actualLeftWidth}} data-drop-zone={leftOpen?sidebarPrimaryZone:undefined}><CourseContextPanel key={courseId} courseId={courseId} revision={revision} tab={leftTab} onTabChange={setLeftTab} onUpload={onSidebarUpload} onManageMaterials={onManageMaterials} onManagePractice={onManagePractice} uploadInProgress={uploading} skippedCourseware={skippedCourseware} onOpenCourseware={onSidebarOpenCourseware} onOpenDocument={onSidebarOpenDocument} onOpenCanvas={onOpenCanvas} onOpenPracticeDeck={onSidebarOpenPracticeDeck} onOpenCourseEvent={onSidebarOpenCourseEvent} onSourcesLoaded={setCourseSources} currentSourceId={currentReadingSourceId} onAskAgent={askAgent} onDraftMessage={onSidebarDraftMessage} onChanged={refresh} renderMarkdown={renderMarkdown} focusSourceId={focusSource?.id} focusSourcePage={focusSource?.page}/>{draggingFiles&&leftOpen&&<div className={'zone-drop-overlay is-sidebar'+(activeDropZone===sidebarPrimaryZone?' is-active':'')} aria-hidden="true"><div className="zone-drop-card">{sidebarPrimaryZone==='courseware'?<Presentation size={24}/>:<FolderOpen size={24}/>}<strong>{sidebarPrimaryZone==='courseware'?t('drop.coursewareTitle',{course:currentCourseName}):t('drop.sourcesTitle',{course:currentCourseName})}</strong><span>{sidebarPrimaryZone==='courseware'?t('drop.coursewareDesc'):t('drop.sourcesDesc')}</span></div><div className={'drop-zone-pill'+(activeDropZone===sidebarSecondaryZone?' is-active':'')} data-drop-zone={sidebarSecondaryZone}>{sidebarSecondaryZone==='courseware'?<Presentation size={15}/>:<FolderOpen size={15}/>}<span>{sidebarSecondaryZone==='courseware'?t('drop.switchToCourseware'):t('drop.switchToSources')}</span></div></div>}</aside><div className="studio-resizer left" role="separator" aria-label={t('topbar.resizeLeft')} aria-orientation="vertical" aria-valuemin={220} aria-valuemax={420} aria-valuenow={actualLeftWidth} tabIndex={0} onPointerDown={e=>resizeStart(e,'left')} onPointerMove={resizeMove} onPointerUp={resizeEnd} onPointerCancel={resizeEnd} onKeyDown={e=>resizeKey(e,'left')} onDoubleClick={()=>setLeftWidth(280)}/></AnimatedSidebar>
     <section ref={conversationFrame} className={'conversation'+(!loadingCourse&&!messages.length?' is-empty':'')} data-drop-zone="conversation">
      <h1 className="sr-only">{currentCourseName}</h1>
+     {chatSearchOpen&&<div className="chat-search-bar" role="search" aria-label={t('chatSearch.openAria')}>
+      <Search size={14}/>
+      <input
+       ref={chatSearchInput}
+       type="search"
+       value={chatSearchQuery}
+       placeholder={t('chatSearch.placeholder')}
+       aria-label={t('chatSearch.placeholder')}
+       onChange={e=>setChatSearchQuery(e.target.value)}
+       onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();stepChatSearch(e.shiftKey?-1:1)}else if(e.key==='Escape'){e.preventDefault();setChatSearchOpen(false);setChatSearchQuery('')}}}
+      />
+      <span className="chat-search-count">{chatSearchQuery.trim()?(chatSearchMatches.length?`${Math.min(chatSearchIndex,chatSearchMatches.length-1)+1}/${chatSearchMatches.length}`:'0/0'):''}</span>
+      <button type="button" aria-label={t('chatSearch.prev')} disabled={!chatSearchMatches.length} onClick={()=>stepChatSearch(-1)}><ChevronUp size={14}/></button>
+      <button type="button" aria-label={t('chatSearch.next')} disabled={!chatSearchMatches.length} onClick={()=>stepChatSearch(1)}><ChevronDown size={14}/></button>
+      <button type="button" aria-label={t('app.close')} onClick={()=>{setChatSearchOpen(false);setChatSearchQuery('')}}><X size={14}/></button>
+     </div>}
      <section ref={conversationScroller} className="reading-pane" aria-label={t('course.conversationAria')}><div className="reading-column messages">
-      {loadingCourse?<div className="course-loading"><span className="spinner"/>{t('course.opening')}</div>:!messages.length?<div className="welcome"><div className="welcome-title"><CourseAvatar courseId={courseId} size={48}/><h2>{t('course.welcome')}</h2></div></div>:<ConversationMessages messages={messages} courseId={courseId} threadId={threadId} onLearningChange={refresh} onAskAgent={askAgent} onOpenSource={onMessageSource} onOpenAttachment={onMessageAttachment} onOpenCanvas={onOpenCanvas} renderMarkdown={renderMarkdown}/>}
+      {loadingCourse?<div className="course-loading"><span className="spinner"/>{t('course.opening')}</div>:!messages.length?<div className="welcome"><div className="welcome-title"><CourseAvatar courseId={courseId} size={48}/><h2>{t('course.welcome')}</h2></div></div>:<ConversationMessages messages={messages} courseId={courseId} threadId={threadId} onLearningChange={refresh} onAskAgent={askAgent} onOpenSource={onMessageSource} onOpenAttachment={onMessageAttachment} onOpenCanvas={onOpenCanvas} onNoteSaved={refresh} searchMatchIds={chatSearchMatchSet} activeSearchMessageId={activeChatSearchId} renderMarkdown={renderMarkdown}/>}
       {busy&&!hasFinalOutput&&<ThinkingIndicator courseId={courseId} preset={preset}/>}<div className="message-end"/>
      </div></section>
      {draggingFiles&&<div className={'zone-drop-overlay is-chat'+(activeDropZone==='conversation'?' is-active':'')} aria-hidden="true">
@@ -689,15 +825,18 @@ function App(){
         onBlur={()=>{composerComposition.current.active=false}}
         onKeyDown={handleComposerKeyDown}
        />
-       <div className="composer-footer"><div className="composer-options"><button type="button" className="attach-button icon-button" aria-label={t('composer.attach')} title={t('composer.attach')} onClick={()=>chooseFiles('conversation')} disabled={busy||uploading||loadingCourse}><Paperclip size={18}/></button><EffortToggle value={preset} configs={presetConfigs} onChange={value=>{setPreset(value);setError('')}} disabled={busy||loadingCourse||!model}/>{uploading&&<span className="uploading-label">{t('app.adding')}</span>}</div><button type="button" className="continue-button" onClick={()=>void sendText('',[],'continue')} disabled={busy||!messages.some(message=>message.role==='assistant'&&message.text.trim())||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}>{t('composer.continue')}</button>{busy?<button type="button" className="send-button stop" aria-label={t('composer.stop')} onClick={stop} disabled={!turnId}><Square size={16}/></button>:<button className="send-button" type="submit" aria-label={t('composer.send')} disabled={(!input.trim()&&!pendingFiles.length)||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}><ArrowUp size={19}/></button>}</div></form>
+       <div className="composer-footer"><div className="composer-options"><button type="button" className="attach-button icon-button" aria-label={t('composer.attach')} title={t('composer.attach')} onClick={()=>chooseFiles('conversation')} disabled={busy||uploading||loadingCourse}><Paperclip size={18}/></button><div className="study-mode-switcher" role="radiogroup" aria-label={t('mode.aria')}>{(['explain','practice','review'] as const).map(m=><button key={m} type="button" role="radio" aria-checked={studyMode===m} title={t(`mode.${m}Desc`)} onClick={()=>void changeStudyMode(m)} disabled={busy||loadingCourse}>{t(`mode.${m}`)}</button>)}</div><EffortToggle value={preset} configs={presetConfigs} onChange={value=>{setPreset(value);setError('')}} disabled={busy||loadingCourse||!model}/>{uploading&&<span className="uploading-label">{t('app.adding')}</span>}</div><button type="button" className="continue-button" onClick={()=>void sendText('',[],'continue')} disabled={busy||!messages.some(message=>message.role==='assistant'&&message.text.trim())||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}>{t('composer.continue')}</button>{busy?<button type="button" className="send-button stop" aria-label={t('composer.stop')} onClick={stop} disabled={!turnId}><Square size={16}/></button>:<button className="send-button" type="submit" aria-label={t('composer.send')} disabled={(!input.trim()&&!pendingFiles.length)||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}><ArrowUp size={19}/></button>}</div></form>
      </div></div>
     </section>
    </main>
   </div>
   <AnimatedSidebar open={Boolean(reading&&readerVisible)} width={actualPdfWidth+5} side="right" keepMounted={Boolean(reading)} frameRef={rightFrameRef}>{reading&&<><div className="studio-resizer right" role="separator" aria-label={t('topbar.resizeRight')} aria-orientation="vertical" aria-valuemin={360} aria-valuemax={Math.max(360,screenWidth-340)} aria-valuenow={actualPdfWidth} tabIndex={0} onPointerDown={e=>resizeStart(e,'right')} onPointerMove={resizeMove} onPointerUp={resizeEnd} onPointerCancel={resizeEnd} onKeyDown={e=>resizeKey(e,'right')} onDoubleClick={()=>setPdfWidth(600)}/><aside ref={rightPaneRef} className="studio-pdf" style={{width:actualPdfWidth}} data-drop-zone="conversation">
-    {reading.kind==='pdf'?(pdfReaderSource&&<CoursePdfReader key={courseId+':'+reading.source.id} annotationUpdates={pdfAnnotationUpdate?.courseId===courseId&&pdfAnnotationUpdate.sourceId===reading.source.id?pdfAnnotationUpdate:undefined} outlineUpdates={pdfOutlineUpdate?.courseId===courseId&&pdfOutlineUpdate.sourceId===reading.source.id?pdfOutlineUpdate:undefined} keyboardEnabled={readerVisible} courseId={courseId} source={pdfReaderSource} page={reading.page} onPageChange={onPdfPageChange} onClose={onCloseReader} onTextSelectionChange={capturePdfSelection} textSelectionReset={textSelectionReset} regionSelection={pdfSelection&&'region' in pdfSelection?pdfSelection:null} onRegionSelectionChange={capturePdfRegion} onFocusQuestion={onAskPdfSelection} onAskSelection={screenWidth<900&&pdfSelection?onAskPdfSelection:undefined}/>)
-    :reading.kind==='markdown'?<MarkdownReader key={courseId+':md:'+reading.source.id} courseId={courseId} source={reading.source} revision={revision} onClose={onCloseReader} onOpenSource={onMessageSource} onAskAboutDocument={askAboutDocument}/>
+    {reading.kind==='pdf'?(pdfReaderSource&&<CoursePdfReader key={courseId+':'+reading.source.id} annotationUpdates={pdfAnnotationUpdate?.courseId===courseId&&pdfAnnotationUpdate.sourceId===reading.source.id?pdfAnnotationUpdate:undefined} outlineUpdates={pdfOutlineUpdate?.courseId===courseId&&pdfOutlineUpdate.sourceId===reading.source.id?pdfOutlineUpdate:undefined} keyboardEnabled={readerVisible} courseId={courseId} source={pdfReaderSource} page={reading.page} onPageChange={onPdfPageChange} onClose={onCloseReader} onTextSelectionChange={capturePdfSelection} textSelectionReset={textSelectionReset} regionSelection={pdfSelection&&'region' in pdfSelection?pdfSelection:null} onRegionSelectionChange={capturePdfRegion} onFocusQuestion={onAskPdfSelection} onNoteSaved={refresh} onAskSelection={screenWidth<900&&pdfSelection?onAskPdfSelection:undefined}/>)
+    :reading.kind==='markdown'?<MarkdownReader key={courseId+':md:'+reading.source.id} courseId={courseId} source={reading.source} revision={revision} onClose={onCloseReader} onOpenSource={onMessageSource} onAskAboutDocument={askAboutDocument} onQuoteSelection={quoteDocumentSelection} onChanged={refresh}/>
     :reading.kind==='html'?<HtmlReader key={courseId+':html:'+reading.source.id} kind="file" courseId={courseId} source={reading.source} revision={revision} visible={readerVisible} onClose={onCloseReader} onAskAboutDocument={askAboutDocument}/>
+    :reading.kind==='epub'?<EpubReader key={courseId+':epub:'+reading.source.id} courseId={courseId} source={reading.source} section={reading.section} onSectionChange={sec=>{const cur=readingRef.current;if(cur&&cur.kind==='epub'&&cur.source.id===reading.source.id){const next:Reading={...cur,section:sec};readingRef.current=next;setReading(next)}}} onClose={onCloseReader} onAskAboutDocument={askAboutEpub} onQuoteSelection={quoteDocumentSelection}/>
+    :reading.kind==='image'||reading.kind==='spreadsheet'?<MediaReader key={courseId+':'+reading.kind+':'+reading.source.id} kind={reading.kind} courseId={courseId} source={reading.source} onClose={onCloseReader} onAskAboutDocument={askAboutDocument}/>
+    :reading.kind==='practice'?<PracticeDeckReader key={courseId+':deck:'+reading.mode+':'+(reading.unit||'')} courseId={courseId} courseName={currentCourseName} threadId={threadId} initialMode={reading.mode} initialUnit={reading.unit} revision={revision} onAskAgent={askAgent} onClose={onCloseReader} onLearningChange={refresh} renderMarkdown={renderMarkdown}/>
     :<HtmlReader key={courseId+':canvas:'+reading.canvas.id+':'+(reading.itemId||'')} kind="canvas" canvas={reading.canvas} saved={Boolean(reading.savedCanvas)} onSave={reading.threadId&&reading.itemId?saveActiveCanvas:undefined} onReport={reading.savedCanvas?reportActiveCanvas:undefined} visible={readerVisible} onClose={onCloseReader} onAskAboutCanvas={askAboutCanvas}/>}
     {draggingFiles&&<div className={'zone-drop-overlay is-reader'+(activeDropZone==='conversation'?' is-active':'')} aria-hidden="true"><div className="zone-drop-card"><MessageSquarePlus size={24}/><strong>{t('drop.chatTitle')}</strong><span>{t('drop.chatDesc')}</span></div></div>}
    </aside></>}</AnimatedSidebar>
@@ -713,6 +852,23 @@ function App(){
     <div className="attachment-lightbox-body"><img src={attachmentDownloadUrl(courseId,previewAttachment)} alt={previewAttachment.name}/></div>
    </div>
   </div>}
+  <CommandPalette
+   open={paletteOpen}
+   onClose={()=>setPaletteOpen(false)}
+   courses={courses}
+   activeCourseId={courseId}
+   sources={courseSources}
+   studyMode={studyMode}
+   busy={busy||uploading}
+   onSelectCourse={id=>{void activateCourse(id)}}
+   onOpenSource={source=>{void openSource(source.id)}}
+   onOpenPracticeDeck={mode=>openPracticeDeck(mode)}
+   onOpenSchedule={()=>{setLeftTab('schedule');setLeftOpen(true)}}
+   onSearchChat={openChatSearch}
+   onChangeStudyMode={m=>{void changeStudyMode(m)}}
+   onRevealFolder={()=>{void revealCourseFolder()}}
+   onOpenSettings={()=>showSettings()}
+  />
   {settingsOpen&&<SettingsPage revision={revision} initialSection={settingsSection} courses={managedCourses||courses} activeCourseId={courseId} currentSourceId={currentReadingSourceId} conversationBusy={busy||uploading} loading={settingsLoading} loadError={settingsError} preset={preset} onPresetChange={value=>{setPreset(value);setError('')}} presetConfigs={presetConfigs} onSavePresetConfigs={savePresetConfigs} onResetPresetConfigs={resetPresetConfigs} catalogModels={catalogModels} onRefreshModels={refreshModels} status={status} leftOpen={leftOpen} onToggleLeftOpen={()=>setLeftOpen(v=>!v)} onResetLayout={resetLayoutWidths} onCreate={async name=>{await createManagedCourse(name);void loadSettingsCourses()}} onArchive={async(id,archived)=>{await archiveManagedCourse(id,archived);void loadSettingsCourses()}} onOpen={openManagedCourse} onChanged={()=>{refresh();void loadSettingsCourses()}} onOpenSource={openSourceFromSettings} onSourcesDeleted={handleSourcesDeleted} onSourceRenamed={handleSourceRenamed} onClose={()=>setSettingsOpen(false)}/>}
  </div>
 }

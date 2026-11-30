@@ -68,3 +68,38 @@
 .pdf-outline-confirm-primary:disabled{opacity:.6;cursor:default}
 .pdf-outline-confirm-cancel:focus-visible,.pdf-outline-confirm-primary:focus-visible{outline:2px solid #a86d53;outline-offset:2px}
 @media(prefers-reduced-motion:reduce){.embed-pdf-reader-export-spinner{animation:none}.embed-pdf-outline-regenerate-btn{transition:none}}
+.embed-pdf-reader-icon.is-active{background:#f3eae5;color:#b85e3e}
+.embed-pdf-reader-viewer{position:relative}
+.embed-pdf-annotations-drawer{position:absolute;top:0;right:0;bottom:0;width:min(300px,86%);z-index:35;background:#fff;border-left:1px solid #e5e1d9;box-shadow:-6px 0 24px rgba(28,24,18,.08);display:flex;flex-direction:column;min-height:0}
+.embed-pdf-annotations-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 10px 10px 12px;border-bottom:1px solid #ece8e0;flex-shrink:0}
+.embed-pdf-annotations-head strong{display:flex;align-items:center;gap:6px;font-size:12.5px;color:#272420}
+.embed-pdf-annotations-head small{font-size:10.5px;color:#7c766d;background:#ece8e0;border-radius:999px;padding:0 6px;line-height:1.5;font-weight:500}
+.embed-pdf-annotations-head-actions{display:flex;align-items:center;gap:4px}
+.embed-pdf-annotations-export-btn{display:inline-flex;align-items:center;gap:4px;border:1px solid #e0dad0;background:#faf8f5;color:#4a453e;border-radius:6px;padding:4px 8px;font-size:11px;font-weight:500;cursor:pointer;white-space:nowrap}
+.embed-pdf-annotations-export-btn:hover:not(:disabled){background:#f1ede6;color:#24211e}
+.embed-pdf-annotations-filter{display:flex;gap:3px;padding:7px 10px;border-bottom:1px solid #f0ece4;background:#faf9f6;flex-shrink:0}
+.embed-pdf-annotations-filter button{border:1px solid transparent;background:transparent;color:#787269;font-size:11px;padding:3px 8px;border-radius:6px;cursor:pointer}
+.embed-pdf-annotations-filter button.is-active{background:#fff;color:#262420;border-color:#e2ddd4;box-shadow:0 1px 2px rgba(28,24,18,.06)}
+.embed-pdf-annotations-error{margin:8px 10px 0;padding:7px 9px;border-radius:7px;background:#fdf1ef;color:#b24c3a;font-size:11.5px}
+.embed-pdf-annotations-list{flex:1;min-height:0;overflow:auto;padding:8px 10px 16px}
+.embed-pdf-annotations-empty{display:flex;align-items:center;justify-content:center;gap:8px;padding:28px 12px;text-align:center;color:#8e887f;font-size:12px}
+.embed-pdf-annotations-page{margin-bottom:12px}
+.embed-pdf-annotations-page h4{margin:0 0 6px;font-size:11px;font-weight:600;color:#868076}
+.embed-pdf-annotations-page ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
+.embed-pdf-annotation-row{width:100%;display:flex;align-items:flex-start;gap:8px;text-align:left;padding:7px 9px;border:1px solid #ebe7df;border-radius:8px;background:#fff;cursor:pointer}
+.embed-pdf-annotation-row:hover{background:#faf8f4;border-color:#dad4ca}
+.embed-pdf-annotation-row.is-current-page{border-color:#dfb8a6;background:#fdf8f5}
+.embed-pdf-annotation-swatch{width:8px;height:8px;border-radius:50%;margin-top:5px;flex-shrink:0;border:1px solid rgba(0,0,0,.15)}
+.embed-pdf-annotation-swatch.color-yellow{background:#e9b818}
+.embed-pdf-annotation-swatch.color-red{background:#d52d29}
+.embed-pdf-annotation-swatch.color-blue{background:#245cdb}
+.embed-pdf-annotation-swatch.color-green{background:#27863c}
+.embed-pdf-annotation-swatch.color-black{background:#171717}
+.embed-pdf-annotation-swatch.color-white{background:#ffffff}
+.embed-pdf-annotation-meta{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.embed-pdf-annotation-tags{display:flex;align-items:center;gap:6px;font-size:11px}
+.embed-pdf-annotation-tags strong{color:#35322d;font-weight:550}
+.embed-pdf-annotation-tags small{color:#8a847b;font-size:10px;background:#f2efe9;padding:0 5px;border-radius:4px}
+.embed-pdf-annotation-tags small.is-agent{background:#f7ebe5;color:#b45c3f}
+.embed-pdf-annotation-text{font-size:11.5px;color:#4f4a43;line-height:1.5;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.embed-pdf-annotation-text.is-muted{color:#9a948b;font-style:italic}

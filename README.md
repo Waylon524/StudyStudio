@@ -31,21 +31,23 @@
 
 ### 核心特性
 
-- **按课程组织的学习空间**：每门课保留独立的资料目录、持续会话线程、阅读进度、专属向量头像与学习约定（`AGENTS.md`）。支持简体中文 / English 双语界面即时切换、课程归档与恢复、macOS 原生统一标题栏全高分栏布局，以及**分区拖拽上传**（拖入对话区作为仅限本轮提问的临时附件，拖入侧边栏则归入课件或课程资料库）。
-- **多格式并排阅读与批注系统**：
-  - **PDF 课件阅读器（EmbedPDF + 本地 PDF.js 备用）**：支持全文检索、页面缩略图、**书签实时筛选搜索与一键全部展开/折叠**、框选文字或区域带页码引用提问，以及保留原件的带批注/自定义书签 PDF 导出（兼容带数字签名的 PDF）。用户与 AI 助教均可添加文字、直线、矩形、椭圆标注，并支持 AI 后台一键重构 PDF 书签目录。
-  - **Markdown 阅读器**：复用对话渲染内核，完整支持 KaTeX 公式、`\ce{}` 化学式、矢量化学结构式/方程式与可折叠目录。
+- **按课程组织的学习空间**：每门课保留独立的资料目录、持续会话线程、阅读进度、专属向量头像与学习约定（`AGENTS.md`）。支持简体中文 / English 双语界面即时切换、课程归档与恢复、macOS 原生统一标题栏全高分栏布局、**分区拖拽上传**（拖入对话区作为仅限本轮提问的临时附件，拖入侧边栏则归入课件或课程资料库）、**对话全文检索（`⌘F`）、回复复制 Markdown / 一键存为课程笔记**、**「讲解 / 练习 / 复习」学习模式实时切换**，以及 **`⌘K` 全局命令面板**（快速跳转资料、切换课程、进入复习卡片、在访达中显示当前课程目录）与 `⌘\` 侧边栏折叠快捷键。
+- **多格式并排阅读、全文检索与批注系统**：
+  - **PDF 课件阅读器（EmbedPDF + 本地 PDF.js 备用）**：支持全文检索、页面缩略图、**书签实时筛选搜索与一键全部展开/折叠**、框选文字或区域带页码引用提问，以及保留原件的带批注/自定义书签 PDF 导出（兼容带数字签名的 PDF）。支持**高亮、下划线**、文字、直线、矩形、椭圆批注持久化，内置**整份课件批注总览抽屉**（按页与作者筛选、点击跳页）并支持一键导出为带可点击页码链接的 Markdown 批注笔记，以及 AI 后台一键重构 PDF 书签目录。
+  - **Markdown 阅读器**：复用对话渲染内核，完整支持 KaTeX 公式、`\ce{}` 化学式、矢量化学结构式/方程式、可折叠目录、**行内直接编辑保存（`⌘S` + 乐观并发校验）** 与**划词引用提问**。
+  - **EPUB / 图片 / 电子表格阅读器**：电子书（章节目录切换、内嵌图预览与划词引用）、图片（无损缩放）与表格（`.xlsx/.xlsm/.csv/.tsv` 多工作表网格预览）均可直接在右侧大面板阅读。
   - **HTML 阅读器与隔离交互画布**：在受限离线沙箱 iframe 中运行；可将对话中的教学动画/交互画布一键在右侧展开、保存至练习区或导出独立 HTML。AI 也可在课程目录中安全创建或更新自己生成的 Markdown 笔记与交互页面（不会覆盖用户原件或系统文件）。
-  - **按需读取，不盲传全文**：打开课件不会自动把整本 PDF 发给模型；AI 按需读取当前页文字与页面图像、图片或 EPUB 章节。
-- **原生交互练习与题库管理**：
+  - **课程资料全文检索与按需读取**：侧边栏支持按「文件名 / 全文检索」切换，通过本地增量索引检索课程内 PDF（按页定位）、Markdown、TXT、HTML、DOCX、PPTX 与 EPUB 正文；打开课件不会自动把整本 PDF 发给模型，AI 仅按需读取当前页/当前章节内容。
+- **原生交互练习、错题本与间隔重复复习**：
   - 支持 **判断题、选择题（单选/多选）、填空题、简答题（支持上传/粘贴多张图片作答）、闪卡（四档自评）** 五类组件，围绕新情境迁移、边界反例、变量扰动推断与错因诊断出题，自动记录真实作答、提示/参考答案使用情况与 AI 点评。
+  - 内置**错题本、SM-2 间隔重复调度与右侧专注练习卡片面板**（`← / →` 切题、AI 复盘错题），如实区分「已独立掌握」与「提示/看答案后通过 / 闪卡自评」；支持一键导出 **Anki `.tsv` 卡片** 与 **Markdown 复习卷（含解析 / 空白自测）**。
   - 点击「继续」会结合已保存的真实作答无缝衔接辅导，不向聊天记录暴露内部续写提示词。
   - 侧边栏学习区与「设置 → 练习与题库」支持按单元/知识点分类、AI 一键智能整理、编辑和删除；题目和交互画布内同样支持渲染化学结构式与方程式。
 - **化学与理工科专业能力**：
   - 内置 KaTeX 与 `mhchem`（`\ce{...}`，含自由基与质谱碎裂等反应表达）。
   - 配合可选 RDKit + `codex-organic-chem` 引擎支持分子结构式、有机反应式、电子流弯箭头机理图、**选择性显式氢（按原子拆分特定 H）与指向箭头/标注修饰**，并按视口渐进渲染以保持长对话阅读位置稳定。
   - 内置本地 Python 科学计算、统计分析与只读 Excel（XLSX / XLSM）读取工具。
-- **课程日常（日程与课程要求）**：自动沉淀考试、作业、截止日期、评分规则等课程要求，保留原文引用、适用条件与更正历史（不自动写入系统外部日历）。
+- **跨课程日常日程与 `.ics` 导出**：自动沉淀考试、作业、截止日期、评分规则等课程要求，保留原文引用、适用条件与更正历史；支持**本课 / 全部课程聚合视图、倒计时徽章**与**手动下载标准 `.ics` 日历文件**（不自动写入系统外部日历）。
 - **可自定义模型与思考强度**：在「设置（`⌘,`）→ 偏好与状态」中，可从当前 Codex 账号暴露的全部模型和推理强度里，分别为 **Fast / Default / Deep** 三档自由配置模型与思考强度。
 
 ### 系统要求与前置依赖
@@ -230,7 +232,7 @@ npm run dev:ui
 
 - **本地检查脚本**：仓库在 [`scripts/`](scripts/) 中提供了覆盖 i18n、模型策略、Markdown、画布、教学组件、练习管理、资料管理、PDF 目录、化学渲染与运行隔离的 `check-*.mjs` 验证脚本（部分脚本需要 Poppler、化学 Python 环境或真实 Codex 登录，请按改动范围运行）。
 - **GitHub Actions 自动构建与发布**：
-  - 每次推送符合 `v*` 格式的标签（如 `git tag v0.21.2 && git push origin v0.21.2`，且标签号与 `package.json` 及 `native/Info.plist` 一致）时，[Build & Release macOS App](.github/workflows/build-macos.yml) 会在 Apple Silicon (`macos-15`) Runner 上自动完成前端构建、离线测试、`Study Studio.app` 签名打包，并生成 `.dmg`、`.zip` 与 `SHA256SUMS.txt` 发布到 **GitHub Releases**。
+  - 每次推送符合 `v*` 格式的标签（如 `git tag v0.22.0 && git push origin v0.22.0`，且标签号与 `package.json` 及 `native/Info.plist` 一致）时，[Build & Release macOS App](.github/workflows/build-macos.yml) 会在 Apple Silicon (`macos-15`) Runner 上自动完成前端构建、离线测试、`Study Studio.app` 签名打包，并生成 `.dmg`、`.zip` 与 `SHA256SUMS.txt` 发布到 **GitHub Releases**。
   - 也可在 GitHub 仓库的 **Actions → Build & Release macOS App → Run workflow** 手动触发构建并下载产物（勾选 `publish_release` 还可直接发布/更新对应版本的 Release）。
 
 ---
@@ -252,21 +254,23 @@ npm run dev:ui
 
 ### Key Features
 
-- **Course-centric workspaces:** Each course keeps its own material directory, persistent conversation thread, reading position, custom vector avatar, and course instructions (`AGENTS.md`). Supports instant bilingual UI switching (Simplified Chinese / English), course archiving/restoration, a native macOS unified toolbar with full-height split panes, and **zone-aware drag-and-drop uploads** (drop into chat for turn-scoped attachments without cluttering course files, or into the sidebar to add to courseware/materials).
-- **Multi-format side-by-side reader & annotations:**
-  - **PDF courseware reader (EmbedPDF + local PDF.js fallback):** Full-text search, page thumbnails, **real-time bookmark filtering and expand/collapse-all controls**, quoting selected text or regions with page numbers into chat, and exporting annotated copies with custom bookmarks without modifying originals (including signed PDFs). Both the learner and AI tutor can add text, line, rectangle, and ellipse annotations, plus background AI PDF bookmark regeneration.
-  - **Markdown reader:** Shares the chat rendering engine with full KaTeX, `\ce{}`, native vector chemical structures/equations, and a collapsible document outline.
+- **Course-centric workspaces:** Each course keeps its own material directory, persistent conversation thread, reading position, custom vector avatar, and course instructions (`AGENTS.md`). Supports instant bilingual UI switching (Simplified Chinese / English), course archiving/restoration, a native macOS unified toolbar with full-height split panes, **zone-aware drag-and-drop uploads** (drop into chat for turn-scoped attachments without cluttering course files, or into the sidebar to add to courseware/materials), **in-conversation search (`⌘F`), raw Markdown copy & one-click Save as Note**, **live Explain / Practice / Review study mode switching**, and a **`⌘K` Command Palette** (jump to materials, switch courses, launch review decks, or reveal the course folder in Finder) plus `⌘\` sidebar toggle.
+- **Multi-format side-by-side reader, full-text search & annotations:**
+  - **PDF courseware reader (EmbedPDF + local PDF.js fallback):** Full-text search, page thumbnails, **real-time bookmark filtering and expand/collapse-all controls**, quoting selected text or regions with page numbers into chat, and exporting annotated copies with custom bookmarks without modifying originals (including signed PDFs). Persists **highlight, underline**, text, line, rectangle, and ellipse annotations, includes an **All-Annotations Summary Drawer** (filter by author, click to jump to page, and export to a Markdown note with clickable page citations), and supports background AI PDF bookmark regeneration.
+  - **Markdown reader:** Shares the chat rendering engine with full KaTeX, `\ce{}`, native vector chemical structures/equations, a collapsible document outline, **inline editing (`⌘S` with optimistic concurrency)**, and **selection-to-chat quoting**.
+  - **EPUB, Image & Spreadsheet readers:** Read EPUB sections (TOC switcher, embedded figures, selection quoting), zoom images, and preview multi-sheet `.xlsx/.xlsm/.csv/.tsv` workbooks directly in the right split pane.
   - **HTML reader & sandboxed interactive canvases:** Runs in an isolated offline sandboxed iframe; chat canvases can be opened side-by-side, saved to the practice area, or downloaded as standalone HTML. The agent can also safely author/update its own Markdown study notes and interactive HTML pages inside the course workspace (never overwriting user originals or system files).
-  - **On-demand material access:** Opening a file never dumps the entire document into the prompt; the agent inspects text, rendered PDF pages, images, or EPUB sections only when needed.
-- **Native interactive practice & question bank:**
+  - **Course-wide full-text search & on-demand access:** Toggle between Filename and Full-Text search in the sidebar using an incremental local index across PDFs (page-level), Markdown, TXT, HTML, DOCX, PPTX, and EPUB. Opening a file never dumps the entire document into the prompt; the agent inspects content only on demand.
+- **Native interactive practice, mistake book & spaced repetition:**
   - Supports **True/False, Multiple Choice (single/multi), Fill-in-the-Blank, Short Answer (with multi-image answer uploads/paste), and Flashcards (4-level self-rating)** targeting university-level transfer, boundary counterexamples, parameter perturbation, and error diagnosis. Saves actual submissions, hint/reveal usage, and tutor feedback.
+  - Includes a **Mistake Book, SM-2 spaced repetition scheduler, and right-pane Focus Practice Deck** (`← / →` navigation and AI mistake review) that truthfully separates independent mastery from hinted/revealed passes and flashcard self-ratings, plus **Anki `.tsv`** and **printable Markdown review sheet** exports.
   - Clicking **Continue** resumes tutoring using saved submissions without exposing internal continuation prompts in the chat transcript.
   - The Learning sidebar and **Settings → Practice & Questions** provide unit/knowledge-point categorization, AI one-click organization, editing, and deletion. Chemical structures and equations also render directly inside questions and interactive canvases.
 - **Chemistry & STEM tooling:**
   - Built-in KaTeX and `mhchem` (`\ce{...}`, including radical / mass-spec fragmentation formulas).
   - With the optional RDKit + `codex-organic-chem` engine, renders molecular structures, organic reactions, curved-arrow mechanisms, **selective explicit hydrogens, and pointer-arrow/label annotations** progressively near the viewport without jumping your reading position.
   - Local Python math, statistics, and read-only Excel (XLSX / XLSM) analysis tools.
-- **Course schedule & requirements:** Tracks exams, assignments, deadlines, and grading rules with original source quotes, conditions, and revision history (no automatic external calendar writes).
+- **Cross-course schedule & `.ics` export:** Tracks exams, assignments, deadlines, and grading rules with original source quotes, conditions, and revision history; supports **This Course / All Courses aggregation, countdown badges**, and **manual standard `.ics` calendar export** (never auto-writes external calendars).
 - **Flexible model & reasoning presets:** Configure **Fast / Default / Deep** in **Settings (`⌘,`) → General** using any models and reasoning efforts exposed by your Codex account.
 
 ### System Requirements & Prerequisites
@@ -447,7 +451,7 @@ Neither the packaged `.app` nor `npm ci` bundles Poppler or the chemistry Python
 
 - **Local checks:** Run targeted `node scripts/check-*.mjs` scripts covering i18n, model policy, Markdown, canvases, teaching UI, practice/material management, PDF outlines, chemistry rendering, and runtime isolation (some checks require Poppler, the chemistry Python venv, or a live Codex login).
 - **Automated GitHub macOS Builds & Releases:**
-  - Pushing any `v*` tag matching `package.json` and `native/Info.plist` (e.g. `git tag v0.21.2 && git push origin v0.21.2`) triggers [Build & Release macOS App](.github/workflows/build-macos.yml) on an Apple Silicon `macos-15` runner, runs offline checks, packages and verifies `Study Studio.app`, builds `.dmg` / `.zip` / `SHA256SUMS.txt`, uploads build artifacts, and publishes a **GitHub Release**.
+  - Pushing any `v*` tag matching `package.json` and `native/Info.plist` (e.g. `git tag v0.22.0 && git push origin v0.22.0`) triggers [Build & Release macOS App](.github/workflows/build-macos.yml) on an Apple Silicon `macos-15` runner, runs offline checks, packages and verifies `Study Studio.app`, builds `.dmg` / `.zip` / `SHA256SUMS.txt`, uploads build artifacts, and publishes a **GitHub Release**.
   - You can also trigger a build manually anytime via **Actions → Build & Release macOS App → Run workflow** (enable `publish_release` to publish/update the corresponding release).
 
 ---

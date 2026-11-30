@@ -16,7 +16,7 @@ type Props={courseId:string;sourceId:string;page:number;enabled:boolean;readOnly
 const colors:{id:PdfMarkupColor;labelKey:MessageKey;value:string}[]=[{id:'black',labelKey:'pdf.markup.color.black',value:'#171717'},{id:'red',labelKey:'pdf.markup.color.red',value:'#d52d29'},{id:'blue',labelKey:'pdf.markup.color.blue',value:'#245cdb'},{id:'yellow',labelKey:'pdf.markup.color.yellow',value:'#e9b818'},{id:'green',labelKey:'pdf.markup.color.green',value:'#27863c'},{id:'white',labelKey:'pdf.markup.color.white',value:'#fff'}]
 const colorValue=(color:PdfMarkupColor)=>colors.find(value=>value.id===color)?.value||'#171717'
 const bound=(value:number,min=0,max=1)=>Math.min(max,Math.max(min,value))
-const kindLabelKey=(kind:PdfAnnotation['kind']):MessageKey=>({text:'pdf.markup.kind.text',line:'pdf.markup.kind.line',rectangle:'pdf.markup.kind.rectangle',ellipse:'pdf.markup.kind.ellipse'} as const)[kind]
+const kindLabelKey=(kind:PdfAnnotation['kind']):MessageKey=>({text:'pdf.markup.kind.text',line:'pdf.markup.kind.line',rectangle:'pdf.markup.kind.rectangle',ellipse:'pdf.markup.kind.ellipse',highlight:'pdf.annotKind.highlight',underline:'pdf.annotKind.underline'} as const)[kind]
 function regionBetween(start:Point,end:Point):PdfRegion{return {x:Math.min(start.x,end.x),y:Math.min(start.y,end.y),width:Math.abs(end.x-start.x),height:Math.abs(end.y-start.y)}}
 function translated(annotation:PdfAnnotation,dx:number,dy:number):PdfAnnotation{
   const xs=annotation.kind==='text'?[annotation.x]:[annotation.x,annotation.endX],ys=annotation.kind==='text'?[annotation.y]:[annotation.y,annotation.endY]
@@ -32,6 +32,8 @@ function Shape({annotation,width,height,hit=false}:{annotation:PdfShapeAnnotatio
   const props={fill:'none',stroke:hit?'transparent':colorValue(annotation.color),strokeWidth:hit?Math.max(12,annotation.strokeWidth):annotation.strokeWidth,pointerEvents:hit?'stroke' as const:'none' as const}
   const x=annotation.x*width,y=annotation.y*height,endX=annotation.endX*width,endY=annotation.endY*height
   if(annotation.kind==='line')return <line x1={x} y1={y} x2={endX} y2={endY} {...props}/>
+  if(annotation.kind==='highlight')return <rect x={Math.min(x,endX)} y={Math.min(y,endY)} width={Math.abs(endX-x)} height={Math.abs(endY-y)} fill={hit?'transparent':colorValue(annotation.color)} fillOpacity={hit?1:0.32} stroke="none" pointerEvents={hit?'all' as const:'none' as const}/>
+  if(annotation.kind==='underline')return <line x1={Math.min(x,endX)} y1={Math.max(y,endY)} x2={Math.max(x,endX)} y2={Math.max(y,endY)} {...props}/>
   if(annotation.kind==='ellipse')return <ellipse cx={(x+endX)/2} cy={(y+endY)/2} rx={Math.abs(endX-x)/2} ry={Math.abs(endY-y)/2} {...props}/>
   return <rect x={Math.min(x,endX)} y={Math.min(y,endY)} width={Math.abs(endX-x)} height={Math.abs(endY-y)} {...props}/>
 }
