@@ -1,7 +1,7 @@
 import { createElement, memo, useId, useMemo, type CSSProperties, type ReactNode } from 'react'
 import { useI18n } from './i18n'
 
-type ChemistryKind = 'molecule' | 'reaction' | 'mechanism'
+type ChemistryKind = 'molecule' | 'reaction' | 'mechanism' | 'equation' | 'formula'
 const SVG_NS = 'http://www.w3.org/2000/svg'
 const elements = new Set(['svg', 'g', 'path', 'line', 'polyline', 'polygon', 'circle', 'ellipse', 'rect', 'text', 'tspan', 'title', 'desc', 'defs', 'marker', 'clipPath'])
 const semanticClasses = new Set(['mech-arrow', 'electron-head', 'arrow-pair', 'arrow-single', 'reaction-head', 'reaction-arrow', 'scheme-operator', 'rxnArrow', 'arrowHead', 'compactArrowHead', 'equilibriumShaft', 'equilibriumHead', 'conditionLabel', 'chem-annotation', 'chem-annotation-arrow', 'chem-annotation-head', 'chem-annotation-label', 'chem-annotation-highlight', 'chem-annotation-connector', 'chem-caption'])
@@ -217,9 +217,14 @@ export const ChemistrySvg = memo(function ChemistrySvg({ svg, source, inline = f
   }, [svg, scope])
   if (!drawing) return <span className="chem-svg-error" role="alert">{t('chem.svgError')}</span>
   const [, , width, height] = drawing.viewBox, cap = kind === 'molecule' ? (inline ? 11 : 15) : kind === 'reaction' ? 24 : 32
+  const isFormulaText = kind === 'equation' || kind === 'formula'
+  // Equation/formula SVGs use 13 SVG-unit Times New Roman text; dividing by 10.6
+  // scales them to ~1.226em (~17px in 14px prose), matching KaTeX's 1.21em formulas.
   const style: CSSProperties = kind === 'molecule'
     ? { width: `min(${width / 16}em, ${cap * width / height}em, 100%)`, aspectRatio: `${width} / ${height}` }
-    : { width: `min(${width / 16}em, 100%)`, minWidth: `${width / 22}em`, aspectRatio: `${width} / ${height}` }
+    : isFormulaText
+      ? { width: `min(${width / 10.6}em, 100%)`, minWidth: `${width / 13.5}em`, aspectRatio: `${width} / ${height}` }
+      : { width: `min(${width / 16}em, 100%)`, minWidth: `${width / 22}em`, aspectRatio: `${width} / ${height}` }
   let moleculeSource = source
   if (kind === 'molecule' && source.trim().startsWith('{')) {
     try {
@@ -227,7 +232,7 @@ export const ChemistrySvg = memo(function ChemistrySvg({ svg, source, inline = f
       if (typeof parsed?.smiles === 'string') moleculeSource = parsed.smiles
     } catch {}
   }
-  const label = kind === 'molecule' ? t('chem.labelMolecule', { source: moleculeSource }) : kind === 'reaction' ? t('chem.labelReaction') : t('chem.labelMechanism')
+  const label = kind === 'molecule' || kind === 'formula' ? t('chem.labelMolecule', { source: moleculeSource }) : kind === 'reaction' || kind === 'equation' ? t('chem.labelReaction') : t('chem.labelMechanism')
   return <span className="chem-structure" data-kind={kind} data-inline={inline ? 'true' : undefined} role="math" aria-label={label} style={inline ? { width: style.width } : undefined}>
     <svg xmlns={SVG_NS} viewBox={drawing.viewBox.join(' ')} preserveAspectRatio="xMidYMid meet" style={inline ? { width: '100%', minWidth: style.minWidth, aspectRatio: style.aspectRatio } : style} aria-hidden="true" focusable="false">{drawing.content}</svg>
   </span>
