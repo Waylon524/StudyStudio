@@ -10,6 +10,7 @@ import {
   exportPracticeMarkdown,
 } from '../shared/practice-review.mjs';
 import { checkedPdfAnnotation } from '../shared/pdf-markup.mjs';
+import { formatChemicalSpecies, parseChemicalEquation } from '../shared/chemical-equation.mjs';
 import { LearningStore } from '../server/learning.mjs';
 import { CourseSearch } from '../server/course-search.mjs';
 import { CodexBridge } from '../server/codex.mjs';
@@ -279,7 +280,26 @@ try {
   assert.equal(turnParams.additionalContext.course_policy.value, 'AGENTS');
   assert(turnParams.additionalContext.study_mode_policy.value.includes('practice'), 'studyMode policy injected on turn/start');
 
-  console.log('Study enhancement checks passed: .ics export & countdown, SM-2 & truthful mastery, Anki/MD export, PDF highlight/underline, note save & optimistic-concurrency MD edit, incremental CourseSearch, and live studyMode switching.');
+  // 6. Organic condensed chemical equations with =, #, prime R', and CJK labels
+  assert.equal(formatChemicalSpecies('R2C=O'), 'R₂C=O');
+  assert.equal(formatChemicalSpecies("R'2C=O"), 'R′₂C=O');
+  assert.equal(formatChemicalSpecies("R2C=NR'"), 'R₂C=NR′');
+  assert.equal(formatChemicalSpecies('HC#CH'), 'HC≡CH');
+  assert.equal(formatChemicalSpecies('N-丁基环戊亚胺'), 'N–丁基环戊亚胺');
+  const ketalEq = parseChemicalEquation('R2C=O + 2 CH3CH2OH ->[H+] R2C(OCH2CH3)2 + H2O');
+  assert.equal(ketalEq.rows[0].items[0].text, 'R₂C=O');
+  assert.equal(ketalEq.rows[0].items[2].text, '2 CH₃CH₂OH');
+  assert.equal(ketalEq.rows[0].items[3].label, 'H⁺');
+  assert.equal(ketalEq.rows[0].items[4].text, 'R₂C(OCH₂CH₃)₂');
+  const imineEq = parseChemicalEquation("R2C=O + R'NH2 ->[H+] R2C=NR' + H2O");
+  assert.equal(imineEq.rows[0].items[2].text, 'R′NH₂');
+  assert.equal(imineEq.rows[0].items[4].text, 'R₂C=NR′');
+  const zhEq = parseChemicalEquation('环戊酮 + 丁胺 ->[H+] N-丁基环戊亚胺 + H2O');
+  assert.equal(zhEq.rows[0].items[0].text, '环戊酮');
+  assert.equal(zhEq.rows[0].items[4].text, 'N–丁基环戊亚胺');
+  assert.throws(() => parseChemicalEquation('A = B -> C'), /复杂结构或排版/);
+
+  console.log('Study enhancement checks passed: .ics export & countdown, SM-2 & truthful mastery, Anki/MD export, PDF highlight/underline, note save & optimistic-concurrency MD edit, incremental CourseSearch, live studyMode switching, and organic chemical equation bonds.');
 } finally {
   await fs.rm(root, { recursive: true, force: true });
 }

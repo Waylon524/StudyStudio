@@ -160,6 +160,9 @@ for (const eq of [
   'Br2 ->[h\\nu] 2Br\\bullet',
   'R-H + Br^\\bullet -> R^\\bullet + HBr',
   'CuSO4\\cdot 5H2O ->[\\Delta] CuSO4 + 5H2O',
+  'R2C=O + 2 CH3CH2OH ->[H+] R2C(OCH2CH3)2 + H2O',
+  "R2C=O + R'NH2 ->[H+] R2C=NR' + H2O",
+  'HC#CH + H2O ->[Hg^{2+}] CH3CHO',
 ]) {
   const eqRes = await render('equation', eq);
   assert.equal(eqRes.status, 'ok', `${eq}: ${JSON.stringify(eqRes)}`);

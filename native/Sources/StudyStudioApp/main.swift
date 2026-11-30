@@ -67,6 +67,7 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var chromeHeight: CGFloat = 52
     private var lastReportedInset: Int = -1
     private var settingsRequested = false
+    private var pendingCommand: String?
 
     private var servicePort: Int {
         guard argument("--qa-report") != nil, let raw = argument("--port"), let port = Int(raw), (1...65535).contains(port) else { return 4317 }
@@ -338,8 +339,40 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         for (title, selector, key) in [("撤销", "undo:", "z"), ("重做", "redo:", "Z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"), ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")] {
             edit.addItem(withTitle: title, action: NSSelectorFromString(selector), keyEquivalent: key)
         }
+        edit.addItem(.separator())
+        let findInChat = edit.addItem(withTitle: "查找对话内容…", action: #selector(searchChat), keyEquivalent: "f")
+        findInChat.keyEquivalentModifierMask = [.command]
+        findInChat.target = self
         let editItem = NSMenuItem(title: "编辑", action: nil, keyEquivalent: ""); editItem.submenu = edit; menu.addItem(editItem)
+
+        let actions = NSMenu(title: "快捷操作")
+        let palette = actions.addItem(withTitle: "命令面板…", action: #selector(openCommandPalette), keyEquivalent: "k")
+        palette.keyEquivalentModifierMask = [.command]
+        palette.target = self
+        actions.addItem(.separator())
+        let dueDeck = actions.addItem(withTitle: "待复习练习卡片", action: #selector(openPracticeDue), keyEquivalent: "")
+        dueDeck.target = self
+        let mistakes = actions.addItem(withTitle: "错题本复盘", action: #selector(openPracticeMistakes), keyEquivalent: "")
+        mistakes.target = self
+        let schedule = actions.addItem(withTitle: "课程日程与截止提醒", action: #selector(openSchedule), keyEquivalent: "")
+        schedule.target = self
+        actions.addItem(.separator())
+        let modeExplain = actions.addItem(withTitle: "切换为讲解模式", action: #selector(setModeExplain), keyEquivalent: "")
+        modeExplain.target = self
+        let modePractice = actions.addItem(withTitle: "切换为练习模式", action: #selector(setModePractice), keyEquivalent: "")
+        modePractice.target = self
+        let modeReview = actions.addItem(withTitle: "切换为复习模式", action: #selector(setModeReview), keyEquivalent: "")
+        modeReview.target = self
+        actions.addItem(.separator())
+        let revealFolder = actions.addItem(withTitle: "在访达中显示课程文件夹", action: #selector(revealCourseFolder), keyEquivalent: "")
+        revealFolder.target = self
+        let actionsItem = NSMenuItem(title: "快捷操作", action: nil, keyEquivalent: ""); actionsItem.submenu = actions; menu.addItem(actionsItem)
+
         let view = NSMenu(title: "显示")
+        let sidebar = view.addItem(withTitle: "切换侧边栏", action: #selector(toggleSidebar), keyEquivalent: "\\")
+        sidebar.keyEquivalentModifierMask = [.command]
+        sidebar.target = self
+        view.addItem(.separator())
         let reload = view.addItem(withTitle: "重新载入", action: #selector(reloadPage), keyEquivalent: "r"); reload.target = self
         let fullscreen = view.addItem(withTitle: "切换全屏", action: #selector(toggleFullScreen), keyEquivalent: "f")
         fullscreen.keyEquivalentModifierMask = [.control, .command]
@@ -370,6 +403,33 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             if error == nil { self?.settingsRequested = false }
         }
     }
+
+    private func dispatchWebCommand(_ name: String) {
+        pendingCommand = name
+        if window?.isMiniaturized == true { window.deminiaturize(nil) }
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        deliverPendingCommand()
+    }
+
+    private func deliverPendingCommand() {
+        guard let command = pendingCommand, let webView, isLocal(webView.url), !webView.isLoading else { return }
+        let escaped = command.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+        webView.evaluateJavaScript("window.__studyPendingCommand='\(escaped)';window.dispatchEvent(new CustomEvent('study:command',{detail:'\(escaped)'}));") { [weak self] _, error in
+            if error == nil, self?.pendingCommand == command { self?.pendingCommand = nil }
+        }
+    }
+
+    @objc private func openCommandPalette() { dispatchWebCommand("command-palette") }
+    @objc private func searchChat() { dispatchWebCommand("search-chat") }
+    @objc private func toggleSidebar() { dispatchWebCommand("toggle-sidebar") }
+    @objc private func openPracticeDue() { dispatchWebCommand("practice-due") }
+    @objc private func openPracticeMistakes() { dispatchWebCommand("practice-mistakes") }
+    @objc private func openSchedule() { dispatchWebCommand("open-schedule") }
+    @objc private func setModeExplain() { dispatchWebCommand("mode:explain") }
+    @objc private func setModePractice() { dispatchWebCommand("mode:practice") }
+    @objc private func setModeReview() { dispatchWebCommand("mode:review") }
+    @objc private func revealCourseFolder() { dispatchWebCommand("reveal-folder") }
 
     @objc private func reloadPage() { webView?.reload() }
     @objc private func toggleFullScreen() { window.toggleFullScreen(nil) }
@@ -523,6 +583,7 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         loadingView?.removeFromSuperview()
         syncNativeWindowInset(force: true)
         deliverSettingsRequest()
+        deliverPendingCommand()
         if argument("--qa-report") != nil && qaTimer == nil {
             qaTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.writeQAReport() }
             writeQAReport()

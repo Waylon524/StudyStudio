@@ -4,7 +4,7 @@ import {boundPdfSelection} from '../shared/pdf-selection.mjs'
 import {boundPdfRegion} from '../shared/pdf-markup.mjs'
 import React,{lazy,memo,Suspense,useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {Plus,ArrowUp,ArrowDown,Square,PanelLeft,PanelRight,ChevronDown,ChevronUp,Paperclip,Settings,X,FileText,FolderOpen,Presentation,MessageSquarePlus,Download,Search,Command} from 'lucide-react'
+import {Plus,ArrowUp,ArrowDown,Square,PanelLeft,PanelRight,ChevronDown,ChevronUp,Paperclip,Settings,X,FileText,FolderOpen,Presentation,MessageSquarePlus,Download,Search} from 'lucide-react'
 import {Markdown} from './Markdown'
 import {MarkdownReader} from './MarkdownReader'
 import {HtmlReader} from './HtmlReader'
@@ -337,17 +337,46 @@ function App(){
   catch(e:any){setError(e.message)}
  }
 
+ const handleNativeCommand=useEventCallback((command:string)=>{
+  if(command==='command-palette'){setPaletteOpen(v=>!v);return}
+  if(command==='search-chat'){setPaletteOpen(false);openChatSearch();return}
+  if(command==='toggle-sidebar'){setLeftOpen(v=>!v);return}
+  if(command==='practice-due'){setSettingsOpen(false);setPaletteOpen(false);openPracticeDeck('due');return}
+  if(command==='practice-mistakes'){setSettingsOpen(false);setPaletteOpen(false);openPracticeDeck('mistakes');return}
+  if(command==='open-schedule'){setSettingsOpen(false);setPaletteOpen(false);setLeftTab('schedule');setLeftOpen(true);return}
+  if(command==='mode:explain'){void changeStudyMode('explain');return}
+  if(command==='mode:practice'){void changeStudyMode('practice');return}
+  if(command==='mode:review'){void changeStudyMode('review');return}
+  if(command==='reveal-folder'){void revealCourseFolder()}
+ })
+ useEffect(()=>{
+  const target=window as Window&{__studyPendingCommand?:string|null}
+  const onCommand=(event:Event)=>{
+   const detail=(event as CustomEvent<string>).detail
+   target.__studyPendingCommand=null
+   if(typeof detail==='string'&&detail)handleNativeCommand(detail)
+  }
+  window.addEventListener('study:command',onCommand)
+  if(typeof target.__studyPendingCommand==='string'&&target.__studyPendingCommand){
+   const pending=target.__studyPendingCommand
+   target.__studyPendingCommand=null
+   handleNativeCommand(pending)
+  }
+  return()=>window.removeEventListener('study:command',onCommand)
+ },[])
+
  useEffect(()=>{
   const resize=()=>setScreenWidth(innerWidth)
   const onKey=(e:KeyboardEvent)=>{
    const mod=e.metaKey||e.ctrlKey
-   if(mod&&!e.altKey&&e.key.toLowerCase()==='k'){
+   const nativeWindow=document.documentElement.classList.contains('study-native-window')
+   if(!nativeWindow&&mod&&!e.altKey&&e.key.toLowerCase()==='k'){
     e.preventDefault();setPaletteOpen(v=>!v);return
    }
-   if(mod&&!e.altKey&&e.key==='\\'){
+   if(!nativeWindow&&mod&&!e.altKey&&e.key==='\\'){
     e.preventDefault();setLeftOpen(v=>!v);return
    }
-   if(mod&&!e.altKey&&e.key.toLowerCase()==='f'){
+   if(!nativeWindow&&mod&&!e.altKey&&e.key.toLowerCase()==='f'){
     if(document.querySelector('[aria-modal="true"]'))return
     e.preventDefault();openChatSearch();return
    }
@@ -768,7 +797,7 @@ function App(){
  return <div className={'studio-shell'+(draggingFiles?' is-dragging-files':'')} onDragOverCapture={e=>{if((e.target as HTMLElement).closest?.('[data-study-answer-input],.settings-backdrop'))clearDragState()}} onDropCapture={e=>{if((e.target as HTMLElement).closest?.('[data-study-answer-input],.settings-backdrop'))clearDragState()}} onDragOver={e=>{if(settingsOpen||paletteOpen||(e.target as HTMLElement).closest?.('.settings-backdrop,[data-study-answer-input]'))return;if(Array.from(e.dataTransfer.types||[]).includes('Files')){e.preventDefault();e.dataTransfer.dropEffect='copy';if(!draggingFiles)setDraggingFiles(true);const nextZone=resolveDropZone(e.target,{leftOpen,leftTab});setActiveDropZone(prev=>prev===nextZone?prev:nextZone)}}} onDragLeave={e=>{if(!e.relatedTarget||!e.currentTarget.contains(e.relatedTarget as Node))clearDragState()}} onDrop={e=>{if(settingsOpen||paletteOpen||(e.target as HTMLElement).closest?.('.settings-backdrop,[data-study-answer-input]'))return;e.preventDefault();const zone=resolveDropZone(e.target,{leftOpen,leftTab});clearDragState();void upload(e.dataTransfer.files,zone)}}>
   <input ref={fileInput} type="file" multiple className="sr-only" aria-label={t('topbar.uploadFilesAria')} onChange={e=>upload(e.target.files)}/>
   <div className="studio-primary">
-   <header className="studio-topbar"><div className="studio-header-left"><button className="icon-button" aria-label={leftOpen?t('topbar.collapseSidebar'):t('topbar.expandSidebar')} aria-expanded={leftOpen} onClick={()=>{setLeftOpen(!leftOpen);if(!leftOpen&&innerWidth<1000)setReaderVisible(false)}}><PanelLeft size={18}/></button><a className="studio-brand" href="/" onClick={e=>e.preventDefault()}><span>Study Studio</span></a><span className="studio-header-divider"/><label className={'studio-course-picker'+(!busy&&!uploading&&coursePickerFocusVisible?' is-focus-visible':'')} onPointerDown={e=>{if(!(e.target as HTMLElement).closest?.('.course-avatar')){coursePickerPointer.current=true;setCoursePickerFocusVisible(false)}}} onMouseDown={e=>{if(!(e.target as HTMLElement).closest?.('.course-avatar')){coursePickerPointer.current=true;setCoursePickerFocusVisible(false)}}}><span className="sr-only">{t('topbar.course')}</span>{!loadingCourse&&<CourseAvatar courseId={courseId} size={20}/>}<select aria-label={t('topbar.course')} value={courseId} onFocus={()=>{if(!coursePickerPointer.current)setCoursePickerFocusVisible(true)}} onBlur={()=>{coursePickerPointer.current=false;setCoursePickerFocusVisible(false)}} onKeyDown={e=>{if(e.key!=='Tab'&&e.key!=='Escape'){coursePickerPointer.current=false;setCoursePickerFocusVisible(true)}}} onChange={e=>{const next=e.target.value;if(coursePickerPointer.current)e.currentTarget.blur();void activateCourse(next)}} disabled={busy||uploading}>{courses.map(c=><option key={c.id} value={c.id}>{courseDisplayName(c)}</option>)}</select><ChevronDown size={13}/></label><button className="icon-button" aria-label={t('topbar.addCourse')} onClick={()=>setAdding(v=>!v)} disabled={busy||uploading||loadingCourse}><Plus size={16}/></button></div><div className="studio-header-right">{openingPdf&&<span className="studio-opening"><span className="spinner"/>{t('topbar.openingCourseware')}</span>}{reading&&!readerVisible&&<button className="reader-toggle" aria-label={readerVisible?t('topbar.collapseReader'):t('topbar.expandReader')} onClick={()=>{setReaderVisible(!readerVisible);if(innerWidth<1000)setLeftOpen(false)}}><PanelRight size={16}/><span>{readerToggleLabel}</span></button>}<button type="button" className="topbar-command-btn" aria-label={t('cmd.openAria')} title={t('cmd.openTitle')} onClick={()=>setPaletteOpen(true)}><Command size={13}/><kbd>⌘K</kbd></button><button type="button" className="icon-button" aria-label={t('chatSearch.openAria')} title={t('chatSearch.openTitle')} onClick={openChatSearch}><Search size={16}/></button><button type="button" className="icon-button studio-settings-button" aria-label={t('topbar.settings')} title={t('topbar.settingsTitle')} onClick={()=>showSettings()}><Settings size={17}/></button><span className={'connection-dot '+(status?.authenticated?'online':'')} title={status?.authenticated?t('app.codexConnected'):t('app.codexConnecting')}/></div></header>
+   <header className="studio-topbar"><div className="studio-header-left"><button className="icon-button" aria-label={leftOpen?t('topbar.collapseSidebar'):t('topbar.expandSidebar')} aria-expanded={leftOpen} onClick={()=>{setLeftOpen(!leftOpen);if(!leftOpen&&innerWidth<1000)setReaderVisible(false)}}><PanelLeft size={18}/></button><a className="studio-brand" href="/" onClick={e=>e.preventDefault()}><span>Study Studio</span></a><span className="studio-header-divider"/><label className={'studio-course-picker'+(!busy&&!uploading&&coursePickerFocusVisible?' is-focus-visible':'')} onPointerDown={e=>{if(!(e.target as HTMLElement).closest?.('.course-avatar')){coursePickerPointer.current=true;setCoursePickerFocusVisible(false)}}} onMouseDown={e=>{if(!(e.target as HTMLElement).closest?.('.course-avatar')){coursePickerPointer.current=true;setCoursePickerFocusVisible(false)}}}><span className="sr-only">{t('topbar.course')}</span>{!loadingCourse&&<CourseAvatar courseId={courseId} size={20}/>}<select aria-label={t('topbar.course')} value={courseId} onFocus={()=>{if(!coursePickerPointer.current)setCoursePickerFocusVisible(true)}} onBlur={()=>{coursePickerPointer.current=false;setCoursePickerFocusVisible(false)}} onKeyDown={e=>{if(e.key!=='Tab'&&e.key!=='Escape'){coursePickerPointer.current=false;setCoursePickerFocusVisible(true)}}} onChange={e=>{const next=e.target.value;if(coursePickerPointer.current)e.currentTarget.blur();void activateCourse(next)}} disabled={busy||uploading}>{courses.map(c=><option key={c.id} value={c.id}>{courseDisplayName(c)}</option>)}</select><ChevronDown size={13}/></label><button className="icon-button" aria-label={t('topbar.addCourse')} onClick={()=>setAdding(v=>!v)} disabled={busy||uploading||loadingCourse}><Plus size={16}/></button></div><div className="studio-header-right">{openingPdf&&<span className="studio-opening"><span className="spinner"/>{t('topbar.openingCourseware')}</span>}{reading&&!readerVisible&&<button className="reader-toggle" aria-label={readerVisible?t('topbar.collapseReader'):t('topbar.expandReader')} onClick={()=>{setReaderVisible(!readerVisible);if(innerWidth<1000)setLeftOpen(false)}}><PanelRight size={16}/><span>{readerToggleLabel}</span></button>}<button type="button" className="icon-button studio-settings-button" aria-label={t('topbar.settings')} title={t('topbar.settingsTitle')} onClick={()=>showSettings()}><Settings size={17}/></button><span className={'connection-dot '+(status?.authenticated?'online':'')} title={status?.authenticated?t('app.codexConnected'):t('app.codexConnecting')}/></div></header>
    {adding&&<form className="studio-course-add" onSubmit={addCourse}><input autoFocus aria-label={t('topbar.newCourseName')} placeholder={t('topbar.courseNamePlaceholder')} value={courseName} onChange={e=>setCourseName(e.target.value)} maxLength={80}/><button type="submit">{t('app.add')}</button><button type="button" aria-label={t('topbar.cancelAddCourse')} onClick={()=>setAdding(false)}><X size={15}/></button></form>}
    <main className="studio-body">
     {leftOpen&&<button className="studio-left-scrim" aria-label={t('topbar.closeSidebarScrim')} onClick={()=>setLeftOpen(false)}/>}<AnimatedSidebar open={leftOpen} width={actualLeftWidth+5} side="left" keepMounted frameRef={leftFrameRef}><aside ref={leftPaneRef} className="studio-left" style={{width:actualLeftWidth}} data-drop-zone={leftOpen?sidebarPrimaryZone:undefined}><CourseContextPanel key={courseId} courseId={courseId} revision={revision} tab={leftTab} onTabChange={setLeftTab} onUpload={onSidebarUpload} onManageMaterials={onManageMaterials} onManagePractice={onManagePractice} uploadInProgress={uploading} skippedCourseware={skippedCourseware} onOpenCourseware={onSidebarOpenCourseware} onOpenDocument={onSidebarOpenDocument} onOpenCanvas={onOpenCanvas} onOpenPracticeDeck={onSidebarOpenPracticeDeck} onOpenCourseEvent={onSidebarOpenCourseEvent} onSourcesLoaded={setCourseSources} currentSourceId={currentReadingSourceId} onAskAgent={askAgent} onDraftMessage={onSidebarDraftMessage} onChanged={refresh} renderMarkdown={renderMarkdown} focusSourceId={focusSource?.id} focusSourcePage={focusSource?.page}/>{draggingFiles&&leftOpen&&<div className={'zone-drop-overlay is-sidebar'+(activeDropZone===sidebarPrimaryZone?' is-active':'')} aria-hidden="true"><div className="zone-drop-card">{sidebarPrimaryZone==='courseware'?<Presentation size={24}/>:<FolderOpen size={24}/>}<strong>{sidebarPrimaryZone==='courseware'?t('drop.coursewareTitle',{course:currentCourseName}):t('drop.sourcesTitle',{course:currentCourseName})}</strong><span>{sidebarPrimaryZone==='courseware'?t('drop.coursewareDesc'):t('drop.sourcesDesc')}</span></div><div className={'drop-zone-pill'+(activeDropZone===sidebarSecondaryZone?' is-active':'')} data-drop-zone={sidebarSecondaryZone}>{sidebarSecondaryZone==='courseware'?<Presentation size={15}/>:<FolderOpen size={15}/>}<span>{sidebarSecondaryZone==='courseware'?t('drop.switchToCourseware'):t('drop.switchToSources')}</span></div></div>}</aside><div className="studio-resizer left" role="separator" aria-label={t('topbar.resizeLeft')} aria-orientation="vertical" aria-valuemin={220} aria-valuemax={420} aria-valuenow={actualLeftWidth} tabIndex={0} onPointerDown={e=>resizeStart(e,'left')} onPointerMove={resizeMove} onPointerUp={resizeEnd} onPointerCancel={resizeEnd} onKeyDown={e=>resizeKey(e,'left')} onDoubleClick={()=>setLeftWidth(280)}/></AnimatedSidebar>

@@ -1,17 +1,18 @@
-import { useEffect, useState, memo, createContext, useContext } from 'react'
+import { useEffect, useRef, useState, memo, createContext, useContext } from 'react'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkMath from 'remark-math'
 import remarkGfm from 'remark-gfm'
 import remarkCjkStrong from '../shared/remark-cjk-strong.mjs'
 import remarkSourceCompletion from '../shared/remark-source-completion.mjs'
 import rehypeKatex from 'rehype-katex'
+import katex from 'katex'
 import 'katex/contrib/mhchem'
 import 'katex/dist/katex.min.css'
 import {LiveStudyBlock} from './StudyComponents'
 import './chemistry-layout.css'
 import {ChemistrySvg} from './ChemistrySvg'
 import {chemistryRenderQueue,type FigureResult} from './chemistry-client'
-import {chemicalEquationFromMath} from '../shared/chemical-equation.mjs'
+import {chemicalEquationFromMath,parseChemicalEquation} from '../shared/chemical-equation.mjs'
 import {useNearViewport} from './useNearViewport'
 import {tCurrent,useI18n} from './i18n'
 
@@ -27,6 +28,15 @@ export function parseStudySource(value:string): {id:string;page?:number}|null {
 }
 export function studyUrlTransform(value:string):string {
   return parseStudySource(value) ? value : defaultUrlTransform(value)
+}
+function KatexCeFallback({source,inline}:{source:string;inline:boolean}) {
+  const host=useRef<HTMLSpanElement>(null)
+  useEffect(()=>{
+    if(!host.current)return
+    const tex=/^\s*\\ce\b/.test(source)?source:`\\ce{${source}}`
+    katex.render(tex,host.current,{displayMode:!inline,throwOnError:false,strict:'ignore',trust:false})
+  },[source,inline])
+  return <span ref={host} className="chem-equation-katex-fallback"/>
 }
 export const ChemistryFigure=memo(function ChemistryFigure({kind,source,inline=false,ready=true}:{kind:string;source:string;inline?:boolean;ready?:boolean}) {
   const {locale,t}=useI18n()
@@ -45,20 +55,28 @@ export const ChemistryFigure=memo(function ChemistryFigure({kind,source,inline=f
   const Status=inline?'span':'div'
   const drawingKind=kind==='equation'||kind==='formula'?'reaction':kind
   const warnJoiner=locale==='zh-CN'?'；':'; '
-  const content=!ready?<Status className="figure-loading">{t('md.waitingStructure')}</Status>:!active?<Status className="figure-loading"/>:error?<Status role="alert" className="figure-error">{error}</Status>:!result?<Status className="figure-loading"><span className="spinner"/>{t('md.drawing')}</Status>:blocked?<Status className="figure-error" role="alert">{t('md.structureBlocked')}{result.warnings?.length?<span>{result.warnings.join(warnJoiner)}</span>:null}</Status>:result.svg?<ChemistrySvg svg={result.svg} source={source} kind={drawingKind as 'molecule'|'reaction'|'mechanism'} inline={inline}/>:<Status className="figure-error">{t('md.noStructureReturned')}</Status>
+  const canKatexFallback=(kind==='equation'||kind==='formula')&&Boolean(source.trim())
+  const failed=Boolean(error||blocked||(result&&!result.svg))
+  const content=!ready?<Status className="figure-loading">{t('md.waitingStructure')}</Status>:!active?<Status className="figure-loading"/>:failed&&canKatexFallback?<KatexCeFallback source={source} inline={inline}/>:error?<Status role="alert" className="figure-error">{error}</Status>:!result?<Status className="figure-loading"><span className="spinner"/>{t('md.drawing')}</Status>:blocked?<Status className="figure-error" role="alert">{t('md.structureBlocked')}{result.warnings?.length?<span>{result.warnings.join(warnJoiner)}</span>:null}</Status>:result.svg?<ChemistrySvg svg={result.svg} source={source} kind={drawingKind as 'molecule'|'reaction'|'mechanism'} inline={inline}/>:<Status className="figure-error">{t('md.noStructureReturned')}</Status>
   if(inline)return <span ref={ref} className="chem-formula-inline">{content}</span>
   return <figure ref={ref} className="chem-figure" data-kind={kind}>{content}</figure>
 })
 
 // Whole structural reactions and ordinary ce equations share the native vector
-// renderer. Formula-only ce, resonance and mixed mathematics remain in KaTeX.
+// renderer. Formula-only ce, resonance, mixed mathematics, and complex mhchem
+// syntax not handled by the native equation parser stay cleanly in KaTeX.
 function remarkStructureMath() {
   return (tree:any) => {
     const formulaOf=(node:any) => {
       if(!node || !['math','inlineMath'].includes(node.type)) return
       const match=/^\\(smiles|reaction)\s*\{([^{}]+)\}$/.exec(String(node.value).trim())
       if(match)return {kind:match[1]==='smiles'?'molecule':'reaction',source:match[2].trim()}
-      try{return chemicalEquationFromMath(String(node.value))||undefined}catch{return undefined}
+      try{
+        const eq=chemicalEquationFromMath(String(node.value))
+        if(!eq)return undefined
+        parseChemicalEquation(eq.source)
+        return eq
+      }catch{return undefined}
     }
     function convert(node:any,formula:{kind:string;source:string},inline:boolean,sourceNode=node) {
       const ready=sourceNode.data?.hProperties?.['data-source-ready']==='true'

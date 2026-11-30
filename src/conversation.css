@@ -32,7 +32,4 @@
 .study-mode-switcher button:hover:not(:disabled){color:#383530}
 .study-mode-switcher button[aria-checked=true]{background:#fff;color:#2b2926;font-weight:500;box-shadow:0 1px 2px rgba(28,24,18,.08)}
 .study-mode-switcher button:disabled{opacity:.45;cursor:default}
-.topbar-command-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;border:1px solid #e6e2da;border-radius:7px;background:#faf9f6;color:#78726a;font-size:11.5px;cursor:pointer;white-space:nowrap}
-.topbar-command-btn:hover{background:#f2efe9;color:#2e2b27;border-color:#d8d2c7}
-.topbar-command-btn kbd{font:10.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#938d84}
-@media(max-width:600px){.study-mode-switcher button{font-size:11px;padding:3px 6px}.topbar-command-btn kbd{display:none}}
+@media(max-width:600px){.study-mode-switcher button{font-size:11px;padding:3px 6px}}

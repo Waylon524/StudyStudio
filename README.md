@@ -232,7 +232,7 @@ npm run dev:ui
 
 - **本地检查脚本**：仓库在 [`scripts/`](scripts/) 中提供了覆盖 i18n、模型策略、Markdown、画布、教学组件、练习管理、资料管理、PDF 目录、化学渲染与运行隔离的 `check-*.mjs` 验证脚本（部分脚本需要 Poppler、化学 Python 环境或真实 Codex 登录，请按改动范围运行）。
 - **GitHub Actions 自动构建与发布**：
-  - 每次推送符合 `v*` 格式的标签（如 `git tag v0.22.0 && git push origin v0.22.0`，且标签号与 `package.json` 及 `native/Info.plist` 一致）时，[Build & Release macOS App](.github/workflows/build-macos.yml) 会在 Apple Silicon (`macos-15`) Runner 上自动完成前端构建、离线测试、`Study Studio.app` 签名打包，并生成 `.dmg`、`.zip` 与 `SHA256SUMS.txt` 发布到 **GitHub Releases**。
+  - 每次推送符合 `v*` 格式的标签（如 `git tag v0.22.1 && git push origin v0.22.1`，且标签号与 `package.json` 及 `native/Info.plist` 一致）时，[Build & Release macOS App](.github/workflows/build-macos.yml) 会在 Apple Silicon (`macos-15`) Runner 上自动完成前端构建、离线测试、`Study Studio.app` 签名打包，并生成 `.dmg`、`.zip` 与 `SHA256SUMS.txt` 发布到 **GitHub Releases**。
   - 也可在 GitHub 仓库的 **Actions → Build & Release macOS App → Run workflow** 手动触发构建并下载产物（勾选 `publish_release` 还可直接发布/更新对应版本的 Release）。
 
 ---
@@ -451,7 +451,7 @@ Neither the packaged `.app` nor `npm ci` bundles Poppler or the chemistry Python
 
 - **Local checks:** Run targeted `node scripts/check-*.mjs` scripts covering i18n, model policy, Markdown, canvases, teaching UI, practice/material management, PDF outlines, chemistry rendering, and runtime isolation (some checks require Poppler, the chemistry Python venv, or a live Codex login).
 - **Automated GitHub macOS Builds & Releases:**
-  - Pushing any `v*` tag matching `package.json` and `native/Info.plist` (e.g. `git tag v0.22.0 && git push origin v0.22.0`) triggers [Build & Release macOS App](.github/workflows/build-macos.yml) on an Apple Silicon `macos-15` runner, runs offline checks, packages and verifies `Study Studio.app`, builds `.dmg` / `.zip` / `SHA256SUMS.txt`, uploads build artifacts, and publishes a **GitHub Release**.
+  - Pushing any `v*` tag matching `package.json` and `native/Info.plist` (e.g. `git tag v0.22.1 && git push origin v0.22.1`) triggers [Build & Release macOS App](.github/workflows/build-macos.yml) on an Apple Silicon `macos-15` runner, runs offline checks, packages and verifies `Study Studio.app`, builds `.dmg` / `.zip` / `SHA256SUMS.txt`, uploads build artifacts, and publishes a **GitHub Release**.
   - You can also trigger a build manually anytime via **Actions → Build & Release macOS App → Run workflow** (enable `publish_release` to publish/update the corresponding release).
 
 ---

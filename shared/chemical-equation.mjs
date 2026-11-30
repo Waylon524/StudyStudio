@@ -132,10 +132,10 @@ export function formatChemicalSpecies(raw) {
   let text = expandPlainCommands(String(raw).trim());
   if (!text) fail('EMPTY_SPECIES', '反应式中有空物种。');
   text = text.replace(/\s+v$/u, ' ↓').replace(/\s+\^$/u, ' ↑');
-  // Ordinary text nodes cannot safely represent bonds, fractions or TeX layout.
-  if (/[<>=$%&#~|]/u.test(text)) fail('UNSUPPORTED_SPECIES', '此物种含复杂结构或排版；请使用有机结构式组件或展开写法。');
+  // Ordinary text nodes cannot safely represent arbitrary TeX/HTML layout.
+  if (/[<>$%&~|]/u.test(text)) fail('UNSUPPORTED_SPECIES', '此物种含复杂结构或排版；请使用有机结构式组件或展开写法。');
   let coefficient = '';
-  const lead = /^(\d+(?:\/\d+|\.\d+)?)\s*(?=[A-Za-z\[(^])/u.exec(text);
+  const lead = /^(\d+(?:\/\d+|\.\d+)?)\s*(?=[A-Za-z\[(\^\p{Script=Han}])/u.exec(text);
   if (lead) { coefficient = lead[1] + ' '; text = text.slice(lead[0].length); }
   let out = '';
   for (let i = 0; i < text.length;) {
@@ -146,17 +146,29 @@ export function formatChemicalSpecies(raw) {
       i = script.end; continue;
     }
     if (c === '{' || c === '}') fail('UNSUPPORTED_GROUP', '物种中的花括号仅用于上下标或受支持的文字命令。', i);
+    if (c === "'" || c === '′') {
+      out += '′'; i++; continue;
+    }
+    if (c === '=' || c === '#') {
+      // Inline double (=) or triple (# -> ≡) bond between chemical groups (e.g. R2C=O, R2C=NR', HC#CH).
+      const prev = text[i - 1] || '';
+      const next = text[i + 1] || '';
+      if (/[A-Za-z0-9)\]′'₀-₉\p{Script=Han}]/u.test(prev) && /[A-Za-z0-9(\[′'\p{Script=Han}]/u.test(next)) {
+        out += c === '#' ? '≡' : '='; i++; continue;
+      }
+      fail('UNSUPPORTED_SPECIES', '此物种含复杂结构或排版；请使用有机结构式组件或展开写法。', i);
+    }
     if (/\d/u.test(c)) {
       const digits = /^\d+/.exec(text.slice(i))[0];
       const prev = text[i - 1] || '';
-      out += /[A-Za-z)\]₀-₉]/u.test(prev) ? scriptText(digits, SUB, '下标') : digits;
+      out += /[A-Za-z)\]′'₀-₉]/u.test(prev) ? scriptText(digits, SUB, '下标') : digits;
       i += digits.length; continue;
     }
     if (c === '+' || c === '-' || c === '−') {
-      // An inline hyphen between two chemical groups (e.g. C4H9-Br, R-H) is a single bond.
+      // An inline hyphen between two chemical groups (e.g. C4H9-Br, R-H, R'-OH, N-丁基) is a single bond.
       const prev = text[i - 1] || '';
       const next = text[i + 1] || '';
-      if ((c === '-' || c === '−') && /[A-Za-z0-9)\]₀-₉]/u.test(prev) && /[A-Za-z(\[]/u.test(next)) {
+      if ((c === '-' || c === '−') && /[A-Za-z0-9)\]′'₀-₉\p{Script=Han}]/u.test(prev) && /[A-Za-z0-9(\[′'\p{Script=Han}]/u.test(next)) {
         out += '–'; i++; continue;
       }
       // A species charge is terminal, possibly with a radical dot and/or phase/gas/solid mark.
@@ -164,7 +176,7 @@ export function formatChemicalSpecies(raw) {
         fail('AMBIGUOUS_CHARGE', '物种间的 + 两侧请留空格；电荷请写 H+、Fe^{3+} 等明确形式。', i);
       out += c === '+' ? '⁺' : '⁻'; i++; continue;
     }
-    if (!/[A-Za-z\p{N}\s()[\]·•–—.,↑↓°±Δδαβγλμνπσ⁰-⁹₀-₉⁺⁻₊₋⁽⁾₍₎]/u.test(c))
+    if (!/[A-Za-z\p{N}\p{Script=Han}\s()[\]·•–—=≡′/.,↑↓°±Δδαβγλμνπσ⁰-⁹₀-₉⁺⁻₊₋⁽⁾₍₎]/u.test(c))
       fail('UNSUPPORTED_SPECIES', `物种中暂不支持字符 ${c}。`, i);
     out += c; i++;
   }
