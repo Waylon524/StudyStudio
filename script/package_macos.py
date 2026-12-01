@@ -129,6 +129,37 @@ def sign_bundle(bundle: Path) -> None:
     run("/usr/bin/codesign", "--verify", "--deep", "--strict", "--verbose=2", bundle)
 
 
+def normalize_version(version: str) -> str:
+    parts = version.strip().split(".")
+    if not version.strip() or len(parts) not in (2, 3) or not all(part.isdigit() for part in parts):
+        raise RuntimeError(f"Unsupported macOS version string: {version!r}")
+    if len(parts) == 3 and parts[2] == "0":
+        return f"{parts[0]}.{parts[1]}"
+    return version.strip()
+
+
+def macos_sdk_version() -> str:
+    return normalize_version(run("/usr/bin/xcrun", "--show-sdk-version", capture=True))
+
+
+def binary_build_versions(binary: Path) -> tuple[str, str]:
+    output = run("/usr/bin/otool", "-l", binary, capture=True)
+    in_build = False
+    minos = sdk = None
+    for line in output.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("cmd "):
+            in_build = stripped == "cmd LC_BUILD_VERSION"
+        elif in_build and stripped.startswith("minos "):
+            minos = normalize_version(stripped.split(None, 1)[1])
+        elif in_build and stripped.startswith("sdk "):
+            sdk = normalize_version(stripped.split(None, 1)[1])
+            break
+    if not minos or not sdk:
+        raise RuntimeError(f"Unable to read LC_BUILD_VERSION from {binary}")
+    return minos, sdk
+
+
 def native_sources() -> dict[str, str]:
     files = [ROOT / "native/Package.swift", ROOT / "native/entitlements.plist"]
     files += sorted(p for p in (ROOT / "native/Sources").rglob("*") if p.is_file())
@@ -151,8 +182,8 @@ def native_code_fingerprint(binary: Path) -> str:
         return hashlib.sha256(unsigned.read_bytes()).hexdigest()
 
 
-def reusable_native(bundle: Path, sources: dict[str, str]) -> Path | None:
-    """Reuse only a signed executable paired with these exact native inputs."""
+def reusable_native(bundle: Path, sources: dict[str, str], min_os: str, sdk_version: str) -> Path | None:
+    """Reuse only a signed executable paired with these exact native inputs and SDK."""
     if not bundle.exists():
         return None
     if bundle.is_symlink():
@@ -164,15 +195,20 @@ def reusable_native(bundle: Path, sources: dict[str, str]) -> Path | None:
         recorded = json.loads(manifest.read_text())
         info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
         binary = bundle / "Contents/MacOS/StudyStudioApp"
-        if info.get("CFBundleIdentifier") != BUNDLE_ID or recorded.get("schemaVersion") != 2 or recorded.get("sources") != sources:
+        if (info.get("CFBundleIdentifier") != BUNDLE_ID or recorded.get("schemaVersion") != 3
+                or recorded.get("sources") != sources
+                or recorded.get("minimumSystemVersion") != min_os
+                or recorded.get("sdkVersion") != sdk_version):
             return None
         if binary.is_symlink():
+            return None
+        if binary_build_versions(binary) != (min_os, sdk_version):
             return None
         run("/usr/bin/codesign", "--verify", "--deep", "--strict", bundle)
         if native_code_fingerprint(binary) != recorded.get("unsignedBinarySHA256"):
             return None
         return binary
-    except (OSError, ValueError, subprocess.CalledProcessError):
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError):
         return None
 
 
@@ -187,15 +223,24 @@ def main() -> None:
     node_version = validate_runtime(node)
     if not (ROOT / "dist/index.html").is_file():
         raise RuntimeError("The web frontend is not built. Build it once before packaging.")
+    source_plist = plistlib.loads((ROOT / "native/Info.plist").read_bytes())
+    min_os = normalize_version(str(source_plist.get("LSMinimumSystemVersion", "14.0")))
+    sdk_version = macos_sdk_version()
     sources = native_sources()
-    binary = reusable_native(Path("/Applications/Study Studio.app"), sources) if args.reuse_installed_native else None
+    binary = reusable_native(Path("/Applications/Study Studio.app"), sources, min_os, sdk_version) if args.reuse_installed_native else None
     reused = binary is not None
     if binary is None:
-        run("/usr/bin/swift", "build", "--package-path", ROOT / "native", "-c", "release")
-        bin_path = run("/usr/bin/swift", "build", "--package-path", ROOT / "native", "-c", "release", "--show-bin-path", capture=True)
+        # Stamp the active macOS SDK version into LC_BUILD_VERSION while keeping
+        # LSMinimumSystemVersion as minos so macOS 26/27 AppKit renders native
+        # Liquid Glass window chrome instead of legacy compatibility mode.
+        linker_flags = ["-Xlinker", "-platform_version", "-Xlinker", "macos", "-Xlinker", min_os, "-Xlinker", sdk_version]
+        run("/usr/bin/swift", "build", "--package-path", ROOT / "native", "-c", "release", *linker_flags)
+        bin_path = run("/usr/bin/swift", "build", "--package-path", ROOT / "native", "-c", "release", *linker_flags, "--show-bin-path", capture=True)
         binary = Path(bin_path) / "StudyStudioApp"
         if not binary.is_file():
             raise RuntimeError("Native release executable is missing.")
+        if binary_build_versions(binary) != (min_os, sdk_version):
+            raise RuntimeError(f"Native binary LC_BUILD_VERSION mismatch: expected ({min_os}, {sdk_version}), got {binary_build_versions(binary)}")
     if native_sources() != sources:
         raise RuntimeError("Native sources changed while packaging; rebuild before installing.")
     output = args.output.expanduser().resolve()
@@ -230,6 +275,7 @@ def main() -> None:
         (contents / "Info.plist").write_bytes(plistlib.dumps(plist))
         make_icon(resources / "AppIcon.icns", scratch)
         info = {"version": version, "node": node_version, "architecture": "arm64",
+                "minimumSystemVersion": min_os, "sdkVersion": sdk_version,
                 "productionPackages": dependency_count,
                 "sourceNodeSHA256": hashlib.sha256(node.read_bytes()).hexdigest()}
         (resources / "RuntimeInfo.json").write_text(json.dumps(info, indent=2) + "\n")
@@ -239,7 +285,8 @@ def main() -> None:
                 shutil.copy2(candidate, resources / "runtime/Node-LICENSE.txt")
                 break
         sign_bundle(bundle)
-        native_info = {"schemaVersion": 2, "sources": sources,
+        native_info = {"schemaVersion": 3, "sources": sources,
+                       "minimumSystemVersion": min_os, "sdkVersion": sdk_version,
                        "unsignedBinarySHA256": native_code_fingerprint(contents / "MacOS/StudyStudioApp")}
         (resources / "NativeBuild.json").write_text(json.dumps(native_info, indent=2) + "\n")
         # Seal the source/executable relationship in the app's outer signature.

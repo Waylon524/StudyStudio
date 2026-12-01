@@ -359,8 +359,6 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         actions.addItem(.separator())
         let modeExplain = actions.addItem(withTitle: "切换为讲解模式", action: #selector(setModeExplain), keyEquivalent: "")
         modeExplain.target = self
-        let modePractice = actions.addItem(withTitle: "切换为练习模式", action: #selector(setModePractice), keyEquivalent: "")
-        modePractice.target = self
         let modeReview = actions.addItem(withTitle: "切换为复习模式", action: #selector(setModeReview), keyEquivalent: "")
         modeReview.target = self
         actions.addItem(.separator())
@@ -427,7 +425,6 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     @objc private func openPracticeMistakes() { dispatchWebCommand("practice-mistakes") }
     @objc private func openSchedule() { dispatchWebCommand("open-schedule") }
     @objc private func setModeExplain() { dispatchWebCommand("mode:explain") }
-    @objc private func setModePractice() { dispatchWebCommand("mode:practice") }
     @objc private func setModeReview() { dispatchWebCommand("mode:review") }
     @objc private func revealCourseFolder() { dispatchWebCommand("reveal-folder") }
 

@@ -6,6 +6,7 @@ import {
  Search,Sparkles,Trash2,Upload,X
 } from 'lucide-react'
 import {CourseAvatar} from './CourseAvatar'
+import {AnimatedCollapsible} from './AnimatedSidebar'
 import {tCurrent,useI18n} from './i18n'
 import {formatBytes,formatShortDate,type ManagedCourse,type ManagedFolder,type ManagedSource} from './settings-types'
 import {isEpubSource,isHtmlSource,isImageSource,isMarkdownSource,isPdfSource,isReadableCoursewareSource,isSlidesSource,isSpreadsheetSource} from './source-types'
@@ -609,7 +610,7 @@ export function SettingsMaterials({
      <RefreshCw size={12}/>{busyKey==='retry-imports'?t('sm.reorganizing'):t('sm.reorganize')}
     </button>
    </div>
-   {showPendingDetails&&<ul className="sm-pending-list">
+   <AnimatedCollapsible open={showPendingDetails}><ul className="sm-pending-list">
     {pendingImports.map(item=>{
      const matched=sources.find(s=>s.attachmentId===item.attachmentId||s.id===item.sourceId)
      return <li key={item.attachmentId}>
@@ -625,7 +626,7 @@ export function SettingsMaterials({
       </div>}
      </li>
     })}
-   </ul>}
+   </ul></AnimatedCollapsible>
   </div>}
 
   {error&&<div className="settings-alert is-error" role="alert"><AlertCircle size={15}/><span>{error}</span><button type="button" aria-label={t('app.closeNotice')} onClick={()=>setError('')}><X size={13}/></button></div>}
@@ -820,7 +821,7 @@ export function SettingsMaterials({
        </div>
       </div>
 
-      {isMoving&&<div className="sm-move-drawer" onKeyDown={event=>stopEscape(event,()=>setMovingId(null))}>
+      <AnimatedCollapsible open={isMoving}><div className="sm-move-drawer" onKeyDown={event=>stopEscape(event,()=>setMovingId(null))}>
        <div className="sm-move-row">
         <label className="sm-move-select-wrap">
          <span>{t('sm.moveToCategory')}</span>
@@ -839,11 +840,11 @@ export function SettingsMaterials({
         </button>
         <button type="button" className="sm-icon-btn" aria-label={t('sm.closeMoveDrawer')} onClick={()=>setMovingId(null)}><X size={13}/></button>
        </div>
-       {moveNewFolderOpen&&<form className="sm-move-new-form" onSubmit={event=>void createFolderAndMove(event,source)}>
+       <AnimatedCollapsible open={moveNewFolderOpen}><form className="sm-move-new-form" onSubmit={event=>void createFolderAndMove(event,source)}>
         <input autoFocus aria-label={t('sidebar.newCategoryName')} placeholder={t('sm.newCategoryInputPlaceholder')} value={moveNewFolderName} maxLength={60} disabled={!!busyKey} onChange={event=>setMoveNewFolderName(event.target.value)}/>
         <button type="submit" className="settings-btn-primary-xs" disabled={!moveNewFolderName.trim()||!!busyKey}>{t('sm.createAndMove')}</button>
-       </form>}
-      </div>}
+       </form></AnimatedCollapsible>
+      </div></AnimatedCollapsible>
      </div>
     })}
    </div>

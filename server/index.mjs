@@ -129,7 +129,8 @@ function currentLocaleSetting(){return isValidLocale(userSettings.locale)?userSe
 const defaultCourse={id:'general',name:'通用学习'};
 let courses=[defaultCourse];
 try {const parsed=JSON.parse(await fs.readFile(coursesFile,'utf8'));if(Array.isArray(parsed)){const savedGeneral=parsed.find(x=>x?.id==='general'),general={...savedGeneral,...defaultCourse};delete general.archivedAt;courses=[general,...parsed.filter(x=>x && x.id!=='general' && typeof x.id==='string' && typeof x.name==='string').map(course=>({...course}))];}} catch(e){if(e.code!=='ENOENT')throw e}
-const modes=new Set(['explain','practice','review']);
+const modes=new Set(['explain','review']);
+function parseMode(value){const normalized=value==='practice'?'review':value;return modes.has(normalized)?normalized:null;}
 function courseById(id){return courses.find(c=>c.id===id)}
 function httpError(status,message){return Object.assign(new Error(message),{status})}
 const archiveReservations=new Map();
@@ -186,7 +187,7 @@ async function rememberRead(threadId,sourceId,page,relativePath,result,locator){
   active.readEvidence.set(`${sourceId}:${page||locator||''}`,{text:result.text||'',relativePath,hash,readAt:new Date().toISOString(),imageAvailable:!!result.imageAvailable||!!result.imagePath||result.kind==='image',...(locator?{locator}:{})});
 }
 let chats=[];
-try {const parsed=JSON.parse(await fs.readFile(indexFile,'utf8'));if(Array.isArray(parsed)) chats=parsed.filter(x=>typeof x.id==='string' && typeof x.title==='string').map(x=>({...x,courseId:courseById(x.courseId)?x.courseId:'general',mode:modes.has(x.mode)?x.mode:'explain',attachments:x.attachments||{},studyRenders:x.studyRenders||{},toolVersion:x.toolVersion||2,hasTurns:x.hasTurns!==false}));} catch(e){if(e.code!=='ENOENT')throw e}
+try {const parsed=JSON.parse(await fs.readFile(indexFile,'utf8'));if(Array.isArray(parsed)) chats=parsed.filter(x=>typeof x.id==='string' && typeof x.title==='string').map(x=>({...x,courseId:courseById(x.courseId)?x.courseId:'general',mode:parseMode(x.mode)||'explain',attachments:x.attachments||{},studyRenders:x.studyRenders||{},toolVersion:x.toolVersion||2,hasTurns:x.hasTurns!==false}));} catch(e){if(e.code!=='ENOENT')throw e}
 let chatSave=Promise.resolve();
 function save(){const job=chatSave.catch(()=>{}).then(async()=>{await fs.mkdir(dataDir,{recursive:true,mode:0o700});const temp=indexFile+'.'+randomUUID()+'.tmp';await fs.writeFile(temp,JSON.stringify(chats,null,2),{mode:0o600});await fs.rename(temp,indexFile)});chatSave=job;return job}
 let courseSave=Promise.resolve();
@@ -231,7 +232,7 @@ async function courseConversation(course,model){
     // explicitly marked as never started can receive a fresh empty runtime.
     if(row && row.hasTurns===false && !resumed.has(row.id))row=null;
     if(row){if(course.threadId!==row.id)await saveCourseThread(course,row.id);return {threadId:row.id};}
-    const initialMode=modes.has(course.mode)?course.mode:'explain';
+    const initialMode=parseMode(course.mode)||'explain';
     const coursePath=await store.initCourse(course),created=await bridge.newThread(model,course.name,initialMode,coursePath),id=created.thread.id;
     chats.unshift({id,title:'新对话',courseId:course.id,mode:initialMode,toolVersion:4,hasTurns:false});await save();await saveCourseThread(course,id);resumed.add(id);freshThreads.set(id,created.thread);
     if(previousThreadId&&previousThreadId!==id&&clients.has(previousThreadId)){
@@ -462,7 +463,7 @@ const server=http.createServer(async(req,res)=>{
     return json(res,200,{course:updated});
   }
   if(req.method==='GET' && url.pathname==='/api/threads')return json(res,200,{threads:chats.filter(row=>!isArchived(courseById(row.courseId)))});
-  if(req.method==='POST' && url.pathname==='/api/threads'){const v=await body(req);const courseId=v.courseId??'general',mode=v.mode??'explain',course=courseById(courseId);if(!validModel(v.model)||!course||!modes.has(mode))return json(res,400,{error:'课程、模式或模型无效'});await refreshStaleRuntime(course.threadId);return json(res,200,await courseConversation(course,v.model))}
+  if(req.method==='POST' && url.pathname==='/api/threads'){const v=await body(req);const courseId=v.courseId??'general',mode=parseMode(v.mode??'explain'),course=courseById(courseId);if(!validModel(v.model)||!course||!mode)return json(res,400,{error:'课程、模式或模型无效'});await refreshStaleRuntime(course.threadId);return json(res,200,await courseConversation(course,v.model))}
   const conversation=/^\/api\/courses\/([0-9a-z-]+)\/conversation$/.exec(url.pathname);
   if(conversation){const course=requireActiveCourse(courseById(conversation[1]));if(req.method==='GET'){const row=chats.find(x=>x.id===course.threadId&&x.courseId===course.id&&x.toolVersion===4);return json(res,200,{threadId:row?.id||null})}if(req.method==='POST'){const v=await body(req);if(!validModel(v.model))return json(res,400,{error:'模型无效'});await refreshStaleRuntime(course.threadId);return json(res,200,await courseConversation(course,v.model))}return json(res,405,{error:'方法不支持'})}
   const match=/^\/api\/threads\/([0-9a-f-]+)$/.exec(url.pathname);
@@ -627,11 +628,12 @@ const server=http.createServer(async(req,res)=>{
     }
     if(req.method==='POST'&&action==='mode'){
       const v=await body(req);
-      if(!modes.has(v.mode))return json(res,400,{error:'学习模式无效'});
+      const nextMode=parseMode(v.mode);
+      if(!nextMode)return json(res,400,{error:'学习模式无效'});
       const row=chats.find(c=>c.id===course.threadId&&c.courseId===course.id);
-      if(row){row.mode=v.mode;await save();}
-      await updateCourses(next=>{const target=next.find(item=>item.id===course.id);if(target)target.mode=v.mode;});
-      return json(res,200,{mode:v.mode});
+      if(row){row.mode=nextMode;await save();}
+      await updateCourses(next=>{const target=next.find(item=>item.id===course.id);if(target)target.mode=nextMode;});
+      return json(res,200,{mode:nextMode});
     }
     if(req.method==='POST'&&action==='reveal-folder'){
       const coursePath=await store.initCourse(course);
@@ -725,12 +727,13 @@ const server=http.createServer(async(req,res)=>{
     const requestedCourse=requireActiveCourse(courseById(v.threadId?chats.find(row=>row.id===v.threadId)?.courseId:v.courseId??'general'));
     if(preparingTurns.has(requestedCourse.id))return json(res,409,{error:'当前对话正在准备，请稍候'});preparingTurns.add(requestedCourse.id);try{
     await refreshStaleRuntime(v.threadId||requestedCourse.threadId);
-    if(!v.threadId){const courseId=v.courseId??'general',mode=v.mode??'explain',course=courseById(courseId);if(!course||!modes.has(mode))return json(res,400,{error:'课程或模式无效'});v.threadId=(await courseConversation(course,v.model)).threadId}
+    if(!v.threadId){const courseId=v.courseId??'general',mode=parseMode(v.mode??'explain'),course=courseById(courseId);if(!course||!mode)return json(res,400,{error:'课程或模式无效'});v.threadId=(await courseConversation(course,v.model)).threadId}
     else {const requested=chats.find(x=>x.id===v.threadId),course=courseById(requested.courseId);v.threadId=(await courseConversation(course,v.model)).threadId}
     let row=chats.find(c=>c.id===v.threadId);const course=courseById(row.courseId),coursePath=await store.initCourse(course);
     if(v.mode!==undefined){
-      if(!modes.has(v.mode))return json(res,400,{error:'学习模式无效'});
-      if(row.mode!==v.mode){row.mode=v.mode;await save();}
+      const nextMode=parseMode(v.mode);
+      if(!nextMode)return json(res,400,{error:'学习模式无效'});
+      if(row.mode!==nextMode){row.mode=nextMode;await save();}
     }
     if(activeTurns.has(v.threadId))return json(res,409,{error:'当前对话正在回复，请稍候'});
     if(continuing&&row.hasTurns===false)return json(res,409,{error:'请先开始一段学习对话。'});

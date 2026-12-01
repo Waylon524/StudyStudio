@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react'
-import {ChevronDown,ChevronRight,FileText,Pencil,RotateCcw,Trash2} from 'lucide-react'
+import {ChevronRight,FileText,Pencil,RotateCcw,Trash2} from 'lucide-react'
+import {AnimatedCollapsible} from './AnimatedSidebar'
 import {tCurrent,useI18n} from './i18n'
 import './requirements.css'
 
@@ -24,11 +25,11 @@ export function CourseRequirements({courseId,revision,refresh}:Props){
  const visible=requirements.filter(item=>item.status!=='withdrawn')
  const statusLabel=(status:RequirementRevision['status'])=>status==='confirmed'?t('req.status.confirmed'):status==='unverified'?t('req.status.unverified'):status==='conflicted'?t('req.status.conflicted'):status==='withdrawn'?t('req.status.withdrawn'):status
  return <section className="course-requirements" aria-label={t('req.aria')}>
-  <button className="course-requirements-heading" type="button" aria-expanded={open} onClick={()=>setOpen(value=>!value)}>{open?<ChevronDown size={13}/>:<ChevronRight size={13}/>}<span>{t('req.title')}</span>{visible.length>0&&<small>{visible.length}</small>}</button>
-  {open&&<div className="course-requirements-content">{error?<p className="requirement-error" role="alert">{error}</p>:loading?<p className="requirement-empty">{t('app.loading')}</p>:!visible.length?<p className="requirement-empty">{t('req.empty')}</p>:visible.map(item=><article key={item.id} className={'course-requirement status-'+item.status}>
+  <button className="course-requirements-heading" type="button" aria-expanded={open} onClick={()=>setOpen(value=>!value)}><ChevronRight size={13} className={'ui-chevron'+(open?' is-open':'')}/><span>{t('req.title')}</span>{visible.length>0&&<small>{visible.length}</small>}</button>
+  <AnimatedCollapsible open={open}><div className="course-requirements-content">{error?<p className="requirement-error" role="alert">{error}</p>:loading?<p className="requirement-empty">{t('app.loading')}</p>:!visible.length?<p className="requirement-empty">{t('req.empty')}</p>:visible.map(item=><article key={item.id} className={'course-requirement status-'+item.status}>
    <div className="requirement-meta"><span className={'requirement-status '+item.status}>{statusLabel(item.status)}</span></div>
    <p className="requirement-text">{item.text}</p>{item.conditions&&<p className="requirement-condition">{item.conditions}</p>}
-  </article>)}</div>}
+  </article>)}</div></AnimatedCollapsible>
  </section>
 }
 

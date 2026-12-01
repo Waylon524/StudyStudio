@@ -559,7 +559,7 @@
 .course-context-panel .learning-item-status.is-pending{background:var(--cp-accent-soft);color:var(--cp-accent)}
 .course-context-panel .learning-item-status.is-canvas{background:#f2eff6;color:#72618a}
 .course-context-panel .learning-item-toggle>svg{width:14px;color:var(--cp-subtle)}
-.course-context-panel .learning-item>.study-question{
+.course-context-panel .learning-item .study-question{
  margin:0;border:0;border-top:1px solid var(--cp-hairline);border-radius:0;padding:11px 11px 12px;
 }
 .course-context-panel .study-question-header{font-size:11px}

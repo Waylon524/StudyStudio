@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { evaluateQuestionReview, exportAnkiTsv, exportPracticeMarkdown } from '../shared/practice-review.mjs'
 import { CourseAvatar } from './CourseAvatar'
+import { AnimatedCollapsible } from './AnimatedSidebar'
 import type { ManagedCourse } from './settings-types'
 import type { PracticeCategory, StudyAttempt, StudyQuestion, StudyType } from './study-types'
 import { latestFor, notifyStudyChanged } from './StudyComponents'
@@ -1131,7 +1132,7 @@ export function SettingsPractice({
                     </div>
                   </div>
 
-                  {isCategorizing && (
+                  <AnimatedCollapsible open={isCategorizing}>
                     <div className="sm-move-drawer sp-drawer" onKeyDown={event => stopEscape(event, () => setCategorizingId(null))}>
                       {normalizedCategories.length > 0 && (
                         <div className="sm-move-row">
@@ -1209,9 +1210,9 @@ export function SettingsPractice({
                         </button>
                       </form>
                     </div>
-                  )}
+                  </AnimatedCollapsible>
 
-                  {isEditing && (
+                  <AnimatedCollapsible open={isEditing}>
                     <form
                       className="sm-move-drawer sp-edit-drawer"
                       onSubmit={event => void saveQuestionEdit(event, item)}
@@ -1396,7 +1397,7 @@ export function SettingsPractice({
                         </button>
                       </div>
                     </form>
-                  )}
+                  </AnimatedCollapsible>
                 </div>
               )
             })}

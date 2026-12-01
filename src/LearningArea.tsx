@@ -5,7 +5,6 @@ import {
   Check,
   CheckCircle2,
   CheckSquare,
-  ChevronDown,
   ChevronRight,
   Clock3,
   FolderOpen,
@@ -19,6 +18,7 @@ import {
   X,
 } from 'lucide-react'
 import { evaluateQuestionReview, summarizeUnitMastery } from '../shared/practice-review.mjs'
+import { AnimatedCollapsible } from './AnimatedSidebar'
 import type { PracticeDeckMode } from './PracticeDeckReader'
 import {
   CanvasCard,
@@ -328,9 +328,9 @@ export const LearningArea = memo(function LearningArea({
             </span>
           </span>
           <span className={'learning-item-status ' + statusTone}>{statusLabel}</span>
-          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          <ChevronRight size={14} className={'ui-chevron' + (expanded ? ' is-open' : '')} />
         </button>
-        {expanded && (
+        <AnimatedCollapsible open={expanded}>
           <StudyProvider
             value={{
               courseId,
@@ -343,7 +343,7 @@ export const LearningArea = memo(function LearningArea({
           >
             <QuestionCard question={q} latestAttempt={attempt} onAskAgent={onAskAgent} />
           </StudyProvider>
-        )}
+        </AnimatedCollapsible>
       </div>
     )
   }
@@ -515,12 +515,12 @@ export const LearningArea = memo(function LearningArea({
                   aria-expanded={!typeCollapsed}
                   onClick={() => toggleGroup(typeKey)}
                 >
-                  {typeCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                  <ChevronRight size={13} className={'ui-chevron' + (!typeCollapsed ? ' is-open' : '')} />
                   <span className="practice-type-glyph">{typeIcon(group.type)}</span>
                   <span className="practice-type-title">{questionTypeLabel(group.type)}</span>
                   <small>{group.items.length}</small>
                 </button>
-                {!typeCollapsed && (
+                <AnimatedCollapsible open={!typeCollapsed}>
                   <div className="practice-type-body">
                     {!group.hasSubcategories ? (
                       <div className="learning-item-list">
@@ -544,11 +544,11 @@ export const LearningArea = memo(function LearningArea({
                                 aria-expanded={!unitCollapsed}
                                 onClick={() => toggleGroup(unitGroup.key)}
                               >
-                                {unitCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                                <ChevronRight size={12} className={'ui-chevron' + (!unitCollapsed ? ' is-open' : '')} />
                                 <span title={unitLabel}>{unitLabel}</span>
                                 <small>{unitGroup.count}</small>
                               </button>
-                              {!unitCollapsed && (
+                              <AnimatedCollapsible open={!unitCollapsed}>
                                 <div className="practice-unit-body">
                                   {showKpSubheadings ? (
                                     unitGroup.kpGroups.map(kpGroup => {
@@ -562,16 +562,16 @@ export const LearningArea = memo(function LearningArea({
                                             aria-expanded={!kpCollapsed}
                                             onClick={() => toggleGroup(kpGroup.key)}
                                           >
-                                            {kpCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+                                            <ChevronRight size={11} className={'ui-chevron' + (!kpCollapsed ? ' is-open' : '')} />
                                             <Tag size={11} className="practice-kp-icon" />
                                             <span title={kpLabel}>{kpLabel}</span>
                                             <small>{kpGroup.items.length}</small>
                                           </button>
-                                          {!kpCollapsed && (
+                                          <AnimatedCollapsible open={!kpCollapsed}>
                                             <div className="learning-item-list">
                                               {kpGroup.items.map((q, index) => renderQuestionItem(q, index))}
                                             </div>
-                                          )}
+                                          </AnimatedCollapsible>
                                         </div>
                                       )
                                     })
@@ -581,14 +581,14 @@ export const LearningArea = memo(function LearningArea({
                                     </div>
                                   )}
                                 </div>
-                              )}
+                              </AnimatedCollapsible>
                             </div>
                           )
                         })}
                       </div>
                     )}
                   </div>
-                )}
+                </AnimatedCollapsible>
               </section>
             )
           })}
@@ -601,14 +601,14 @@ export const LearningArea = memo(function LearningArea({
                 aria-expanded={!collapsedGroups.has('type:canvas')}
                 onClick={() => toggleGroup('type:canvas')}
               >
-                {collapsedGroups.has('type:canvas') ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                <ChevronRight size={13} className={'ui-chevron' + (!collapsedGroups.has('type:canvas') ? ' is-open' : '')} />
                 <span className="practice-type-glyph is-canvas">
                   <Layers size={14} />
                 </span>
                 <span className="practice-type-title">{t('practice.canvasSection')}</span>
                 <small>{visibleCanvases.length}</small>
               </button>
-              {!collapsedGroups.has('type:canvas') && (
+              <AnimatedCollapsible open={!collapsedGroups.has('type:canvas')}>
                 <div className="practice-type-body">
                   <div className="learning-item-list">
                     {visibleCanvases.map(canvas => (
@@ -629,9 +629,9 @@ export const LearningArea = memo(function LearningArea({
                           <span className="learning-item-status is-canvas">
                             {canvas.lastOpenedAt ? t('practice.canvasOpened') : t('practice.canvasSaved')}
                           </span>
-                          {opened === canvas.id ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                          <ChevronRight size={14} className={'ui-chevron' + (opened === canvas.id ? ' is-open' : '')} />
                         </button>
-                        {opened === canvas.id && (
+                        <AnimatedCollapsible open={opened === canvas.id}>
                           <StudyProvider
                             value={{
                               courseId,
@@ -652,12 +652,12 @@ export const LearningArea = memo(function LearningArea({
                               savedCanvas={canvas}
                             />
                           </StudyProvider>
-                        )}
+                        </AnimatedCollapsible>
                       </div>
                     ))}
                   </div>
                 </div>
-              )}
+              </AnimatedCollapsible>
             </section>
           )}
         </div>

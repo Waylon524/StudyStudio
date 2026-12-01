@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {BookOpen,Check,Code2,Copy,Download,FileText,ListTree,MessageSquareQuote,Pencil,RotateCcw,Save,X} from 'lucide-react'
 import {Markdown} from './Markdown'
+import {useAnimatedPresence} from './AnimatedSidebar'
 import type {Source} from './CourseContextPanel'
 import {tCurrent,useI18n} from './i18n'
 import './document-reader.css'
@@ -164,6 +165,8 @@ export function MarkdownReader({courseId,source,revision=0,onClose,onOpenSource,
 
   const folderLabel=source.folder?folderDisplayName(source.folder):''
   const dirty=viewMode==='edit'&&draft!==content
+  const showOutline=outlineOpen&&viewMode==='preview'&&headings.length>=2
+  const outlinePresence=useAnimatedPresence(showOutline,230)
 
   return <section className="doc-reader doc-reader-md" aria-label={t('doc.readingMdAria',{name:source.name})}>
     <header className="doc-reader-header">
@@ -196,14 +199,16 @@ export function MarkdownReader({courseId,source,revision=0,onClose,onOpenSource,
     </header>
 
     <div className="doc-reader-body">
-      {outlineOpen&&viewMode==='preview'&&headings.length>=2&&<aside className="doc-reader-outline" aria-label={t('doc.outline')}>
-        <div className="doc-reader-outline-title">{t('doc.outlineHeading')}</div>
-        <ul>
-          {headings.map(item=><li key={item.index} className={'level-'+item.level}>
-            <button type="button" title={item.text} onClick={()=>scrollToHeading(item.index)}>{item.text}</button>
-          </li>)}
-        </ul>
-      </aside>}
+      {outlinePresence.present&&<div className={'doc-reader-outline-frame'+(outlinePresence.visible?' is-open':'')} aria-hidden={!showOutline||undefined} inert={!showOutline}>
+        <aside className="doc-reader-outline" aria-label={t('doc.outline')}>
+          <div className="doc-reader-outline-title">{t('doc.outlineHeading')}</div>
+          <ul>
+            {headings.map(item=><li key={item.index} className={'level-'+item.level}>
+              <button type="button" title={item.text} onClick={()=>scrollToHeading(item.index)}>{item.text}</button>
+            </li>)}
+          </ul>
+        </aside>
+      </div>}
 
       <div className="doc-reader-stage doc-reader-md-stage" ref={stageRef}>
         {loading&&content===null?<div className="doc-reader-status" role="status"><span className="spinner"/>{t('doc.openingMd')}</div>

@@ -895,11 +895,9 @@ const zhCN = {
   'msg.saveNoteFailed': '保存课程笔记失败',
   'mode.aria': '学习模式',
   'mode.explain': '讲解',
-  'mode.practice': '练习',
   'mode.review': '复习',
   'mode.explainDesc': '讲解模式：循序渐进讲清概念，按需出深度检验题',
-  'mode.practiceDesc': '练习模式：主动用高质量题目引导独立作答与纠错',
-  'mode.reviewDesc': '复习模式：聚焦回忆提取、易混点与跨知识点迁移',
+  'mode.reviewDesc': '复习模式：融合互动练习与主动回忆，聚焦易混点、错题巩固与跨知识点迁移',
 
   // Command Palette
   'cmd.aria': '快捷命令面板',
@@ -920,7 +918,6 @@ const zhCN = {
   'cmd.openSchedule': '打开日程与截止提醒',
   'cmd.openScheduleDesc': '查看本课或全部课程的考试、作业与 .ics 导出',
   'cmd.modeExplain': '切换到讲解模式',
-  'cmd.modePractice': '切换到练习模式',
   'cmd.modeReview': '切换到复习模式',
   'cmd.revealFolder': '在访达中显示课程文件夹',
   'cmd.revealFolderDesc': '打开当前课程在本地硬盘上的真实资料目录',
@@ -1946,11 +1943,9 @@ const en: Record<MessageKey, string> = {
   'msg.saveNoteFailed': 'Failed to save course note',
   'mode.aria': 'Study mode',
   'mode.explain': 'Explain',
-  'mode.practice': 'Practice',
   'mode.review': 'Review',
   'mode.explainDesc': 'Explain mode: build clear intuition step by step and check understanding when useful',
-  'mode.practiceDesc': 'Practice mode: actively guide independent problem solving with targeted feedback',
-  'mode.reviewDesc': 'Review mode: focus on active recall, edge cases, and cross-topic transfer',
+  'mode.reviewDesc': 'Review mode: combine guided practice with active recall, targeting weak spots and transfer',
 
   // Command Palette
   'cmd.aria': 'Command palette',
@@ -1971,7 +1966,6 @@ const en: Record<MessageKey, string> = {
   'cmd.openSchedule': 'Open Course Schedule',
   'cmd.openScheduleDesc': 'View upcoming deadlines across courses and export .ics',
   'cmd.modeExplain': 'Switch to Explain Mode',
-  'cmd.modePractice': 'Switch to Practice Mode',
   'cmd.modeReview': 'Switch to Review Mode',
   'cmd.revealFolder': 'Reveal Course Folder in Finder',
   'cmd.revealFolderDesc': 'Open this course workspace directory on your Mac',

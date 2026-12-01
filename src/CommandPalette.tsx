@@ -6,7 +6,7 @@ import type {PracticeDeckMode} from './PracticeDeckReader'
 import {useI18n} from './i18n'
 import './command-palette.css'
 
-export type StudyMode='explain'|'practice'|'review'
+export type StudyMode='explain'|'review'
 
 type PaletteItem={
   id:string
@@ -102,21 +102,11 @@ export function CommandPalette({open,onClose,courses,activeCourseId,sources,stud
         run:()=>onChangeStudyMode('explain'),
       },
       {
-        id:'action:mode-practice',
-        group:'action',
-        title:t('cmd.modePractice'),
-        subtitle:t('mode.practiceDesc'),
-        keywords:'mode practice drill 刷题 练习 模式',
-        icon:<GraduationCap size={15}/>,
-        badge:studyMode==='practice'?t('cmd.current'):undefined,
-        run:()=>onChangeStudyMode('practice'),
-      },
-      {
         id:'action:mode-review',
         group:'action',
         title:t('cmd.modeReview'),
         subtitle:t('mode.reviewDesc'),
-        keywords:'mode review exam 复习 考前 模式',
+        keywords:'mode review practice drill exam 复习 练习 刷题 考前 模式',
         icon:<Sparkles size={15}/>,
         badge:studyMode==='review'?t('cmd.current'):undefined,
         run:()=>onChangeStudyMode('review'),

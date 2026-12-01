@@ -3,7 +3,8 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState } from 're
 import type { ErrorInfo, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { PDFViewer, Panel, ToolbarItem, type Viewer, type ViewerConfig, type Layout, type CommandDefinition, type EmbedPdfViewerElement } from '@embedpdf/viewer-react'
-import { BookmarkPlus, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Download, Highlighter, LoaderCircle, MessageSquareQuote, RefreshCw, Search, X } from 'lucide-react'
+import { BookmarkPlus, Check, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Download, Highlighter, LoaderCircle, MessageSquareQuote, RefreshCw, Search, X } from 'lucide-react'
+import { useAnimatedPresence } from './AnimatedSidebar'
 import type { PdfAnnotation } from '../shared/pdf-markup.mjs'
 import type { PdfReaderProps, PdfRegionSelection } from './PdfReader'
 import type { PdfOutlineNode } from '../shared/pdf-outline.mjs'
@@ -106,6 +107,7 @@ function DocumentReader(props:EmbedPdfReaderProps){
   const [downloadError,setDownloadError]=useState('')
   const [confirmRegenerateOpen,setConfirmRegenerateOpen]=useState(false)
   const [notesDrawerOpen,setNotesDrawerOpen]=useState(false)
+  const notesPresence=useAnimatedPresence(notesDrawerOpen,230)
   const [notesAuthorFilter,setNotesAuthorFilter]=useState<'all'|'user'|'agent'>('all')
   const [allPagesAnnotations,setAllPagesAnnotations]=useState<Array<{page:number;annotations:PdfAnnotation[]}>>([])
   const [loadingNotes,setLoadingNotes]=useState(false)
@@ -299,9 +301,14 @@ function DocumentReader(props:EmbedPdfReaderProps){
       '[data-bar="main"] [part~="toolbar-button"]:disabled,[data-bar="main"] [part~="toolbar-button"]:disabled:hover{color:#9ca3af;opacity:1;background:transparent;box-shadow:none}',
       '[data-bar="main"] [part~="toolbar-button"]:focus-visible{outline:2px solid var(--accent,#c8795c);outline-offset:2px}',
       '[data-bar="main"] [part~="toolbar-button"] svg{color:currentColor}',
+      '@keyframes study-epdf-bar-in{from{opacity:0;transform:translateY(-8px) scale(.985)}to{opacity:1;transform:none}}',
+      '@keyframes study-epdf-scrim-in{from{opacity:0}to{opacity:1}}',
+      '[data-epdf-panel][data-present="bar"]{animation:study-epdf-bar-in .2s cubic-bezier(.22,.8,.25,1) both}',
+      '[data-epdf-scrim]{animation:study-epdf-scrim-in .18s ease both}',
+      '@media(prefers-reduced-motion:reduce){[data-epdf-panel][data-present="bar"],[data-epdf-scrim]{animation:none}}',
     ].join('')
     shadow.append(style)
-    const stopMotion=installNavigationExitMotion(viewer,viewerElement.current!)
+    const stopMotion=installPanelMotion(viewer,viewerElement.current!)
     const stopFrames=installPageFrameRetention(viewer,viewerElement.current!)
     return()=>{stopFrames();stopMotion();style.remove()}
   },[viewer])
@@ -452,7 +459,7 @@ function DocumentReader(props:EmbedPdfReaderProps){
           />
         </Panel>}
       </PDFViewer>
-      {notesDrawerOpen&&<aside className="embed-pdf-annotations-drawer" aria-label={t('pdf.annotationsPanel')}>
+      {notesPresence.present&&<aside className={'embed-pdf-annotations-drawer'+(notesPresence.visible?' is-open':'')} aria-label={t('pdf.annotationsPanel')} aria-hidden={!notesDrawerOpen||undefined} inert={!notesDrawerOpen}>
         <header className="embed-pdf-annotations-head">
           <strong>{t('pdf.annotationsTitle')}{totalAnnotationCount>0&&<small>{totalAnnotationCount}</small>}</strong>
           <div className="embed-pdf-annotations-head-actions">
@@ -502,71 +509,81 @@ function DocumentReader(props:EmbedPdfReaderProps){
   </section>
 }
 
-type FlatOutlineEntry={key:string;parentKey:string|null;depth:number;node:PdfOutlineNode;hasChildren:boolean}
+type IndexedOutlineNode={key:string;parentKey:string|null;depth:number;node:PdfOutlineNode;children:IndexedOutlineNode[]}
 
-function flattenOutlineEntries(nodes:readonly PdfOutlineNode[],parentKey:string|null=null,depth=0,out:FlatOutlineEntry[]=[]):FlatOutlineEntry[]{
-  nodes.forEach((node,idx)=>{
+function indexOutlineTree(nodes:readonly PdfOutlineNode[],parentKey:string|null=null,depth=0):IndexedOutlineNode[]{
+  return nodes.map((node,idx)=>{
     const key=parentKey===null?String(idx):`${parentKey}.${idx}`
-    const hasChildren=Array.isArray(node.children)&&node.children.length>0
-    out.push({key,parentKey,depth,node,hasChildren})
-    if(hasChildren)flattenOutlineEntries(node.children!,key,depth+1,out)
+    const rawChildren=Array.isArray(node.children)?node.children:[]
+    return {key,parentKey,depth,node,children:indexOutlineTree(rawChildren,key,depth+1)}
   })
+}
+
+function flattenIndexedOutline(nodes:readonly IndexedOutlineNode[],out:IndexedOutlineNode[]=[]):IndexedOutlineNode[]{
+  for(const entry of nodes){
+    out.push(entry)
+    if(entry.children.length)flattenIndexedOutline(entry.children,out)
+  }
   return out
 }
 
 function SlottedOutlinePanel({items,currentPage,onSelect}:{items:PdfOutlineNode[];currentPage:number;onSelect:(page:number)=>void}){
   const {t}=useI18n()
   const [filter,setFilter]=useState('')
-  const entries=useMemo(()=>flattenOutlineEntries(items),[items])
+  const tree=useMemo(()=>indexOutlineTree(items),[items])
+  const entries=useMemo(()=>flattenIndexedOutline(tree),[tree])
   const [expanded,setExpanded]=useState<Record<string,boolean>>(()=>{
     const initial:Record<string,boolean>={}
-    for(const entry of entries)if(entry.depth===0&&entry.hasChildren)initial[entry.key]=true
+    for(const entry of entries)if(entry.depth===0&&entry.children.length>0)initial[entry.key]=true
     return initial
   })
   useEffect(()=>{
     const next:Record<string,boolean>={}
-    for(const entry of entries)if(entry.depth===0&&entry.hasChildren)next[entry.key]=true
+    for(const entry of entries)if(entry.depth===0&&entry.children.length>0)next[entry.key]=true
     setExpanded(next)
   },[entries])
 
   const entryByKey=useMemo(()=>new Map(entries.map(entry=>[entry.key,entry])),[entries])
-  const parentKeys=useMemo(()=>entries.filter(entry=>entry.hasChildren).map(entry=>entry.key),[entries])
+  const parentKeys=useMemo(()=>entries.filter(entry=>entry.children.length>0).map(entry=>entry.key),[entries])
   const needle=filter.trim().toLocaleLowerCase()
-  const visibleEntries=useMemo(()=>{
-    if(needle){
-      const shown=new Set<string>()
-      for(const entry of entries){
-        if(!entry.node.title.toLocaleLowerCase().includes(needle))continue
-        for(let cursor:FlatOutlineEntry|undefined=entry;cursor;cursor=cursor.parentKey?entryByKey.get(cursor.parentKey):undefined){
-          if(shown.has(cursor.key))break
-          shown.add(cursor.key)
-        }
+
+  const matchedKeys=useMemo(()=>{
+    if(!needle)return null
+    const shown=new Set<string>()
+    for(const entry of entries){
+      if(!entry.node.title.toLocaleLowerCase().includes(needle))continue
+      for(let cursor:IndexedOutlineNode|undefined=entry;cursor;cursor=cursor.parentKey?entryByKey.get(cursor.parentKey):undefined){
+        if(shown.has(cursor.key))break
+        shown.add(cursor.key)
       }
-      return entries.filter(entry=>shown.has(entry.key))
     }
-    const result:FlatOutlineEntry[]=[]
+    return shown
+  },[entries,entryByKey,needle])
+
+  const visibleKeySet=useMemo(()=>{
+    if(matchedKeys)return matchedKeys
+    const shown=new Set<string>()
     for(const entry of entries){
       let hidden=false
       for(let parent=entry.parentKey;parent;parent=entryByKey.get(parent)?.parentKey??null){
         if(!expanded[parent]){hidden=true;break}
       }
-      if(!hidden)result.push(entry)
+      if(!hidden)shown.add(entry.key)
     }
-    return result
-  },[entries,entryByKey,expanded,needle])
+    return shown
+  },[entries,entryByKey,expanded,matchedKeys])
 
   const activeKey=useMemo(()=>{
-    let matched:FlatOutlineEntry|null=null
+    let matched:IndexedOutlineNode|null=null
     for(const entry of entries){
       if(entry.node.page<=currentPage)matched=entry
     }
     if(!matched)return null
-    const visibleSet=new Set(visibleEntries.map(entry=>entry.key))
-    for(let cursor:FlatOutlineEntry|undefined=matched;cursor;cursor=cursor.parentKey?entryByKey.get(cursor.parentKey):undefined){
-      if(visibleSet.has(cursor.key))return cursor.key
+    for(let cursor:IndexedOutlineNode|undefined=matched;cursor;cursor=cursor.parentKey?entryByKey.get(cursor.parentKey):undefined){
+      if(visibleKeySet.has(cursor.key))return cursor.key
     }
     return null
-  },[entries,entryByKey,visibleEntries,currentPage])
+  },[entries,entryByKey,visibleKeySet,currentPage])
 
   const toggleExpand=(key:string)=>setExpanded(prev=>prev[key]?Object.fromEntries(Object.entries(prev).filter(([k])=>k!==key)):{...prev,[key]:true})
   const expandAll=()=>{
@@ -575,6 +592,37 @@ function SlottedOutlinePanel({items,currentPage,onSelect}:{items:PdfOutlineNode[
     setExpanded(next)
   }
   const collapseAll=()=>setExpanded({})
+
+  const renderBranch=(entry:IndexedOutlineNode):ReactNode=>{
+    if(matchedKeys&&!matchedKeys.has(entry.key))return null
+    const hasChildren=entry.children.length>0
+    const isOpen=needle?true:Boolean(expanded[entry.key])
+    const isActive=entry.key===activeKey
+    return <li key={entry.key} role="treeitem" aria-expanded={hasChildren?isOpen:undefined} aria-selected={isActive}>
+      <div className={'embed-pdf-slotted-outline-row'+(isActive?' is-active':'')} style={{paddingLeft:8+entry.depth*14}}>
+        {hasChildren?<button
+          type="button"
+          className="embed-pdf-slotted-outline-chevron"
+          aria-label={isOpen?t('pdf.collapseBookmark',{title:entry.node.title}):t('pdf.expandBookmark',{title:entry.node.title})}
+          onClick={()=>toggleExpand(entry.key)}
+        ><ChevronRight size={13} className={'ui-chevron'+(isOpen?' is-open':'')}/></button>:<span className="embed-pdf-slotted-outline-spacer" aria-hidden="true"/>}
+        <button
+          type="button"
+          className="embed-pdf-slotted-outline-item"
+          title={entry.node.title}
+          onClick={()=>onSelect(entry.node.page)}
+        >
+          <span>{entry.node.title}</span>
+          <small>{entry.node.page}</small>
+        </button>
+      </div>
+      {hasChildren&&<div className={'embed-pdf-outline-children'+(isOpen?' is-open':'')} aria-hidden={!isOpen||undefined} inert={!isOpen}>
+        <div><ul role="group">{entry.children.map(renderBranch)}</ul></div>
+      </div>}
+    </li>
+  }
+
+  const hasVisible=matchedKeys?matchedKeys.size>0:tree.length>0
 
   return <div className="embed-pdf-slotted-outline" aria-label={t('pdf.outline')}>
     <div className="embed-pdf-slotted-outline-bar">
@@ -594,47 +642,80 @@ function SlottedOutlinePanel({items,currentPage,onSelect}:{items:PdfOutlineNode[
       </div>}
     </div>
     <div className="embed-pdf-slotted-outline-list" role="tree" aria-label={t('pdf.outlineItemsAria')}>
-      {visibleEntries.length===0?<p className="embed-pdf-slotted-outline-empty">{needle?t('pdf.noMatchingBookmarks'):t('pdf.outlineEmpty')}</p>:<ul>
-        {visibleEntries.map(entry=>{
-          const isOpen=needle?true:Boolean(expanded[entry.key])
-          const isActive=entry.key===activeKey
-          return <li key={entry.key} role="treeitem" aria-expanded={entry.hasChildren?isOpen:undefined} aria-selected={isActive}>
-            <div className={'embed-pdf-slotted-outline-row'+(isActive?' is-active':'')} style={{paddingLeft:8+entry.depth*14}}>
-              {entry.hasChildren?<button
-                type="button"
-                className="embed-pdf-slotted-outline-chevron"
-                aria-label={isOpen?t('pdf.collapseBookmark',{title:entry.node.title}):t('pdf.expandBookmark',{title:entry.node.title})}
-                onClick={()=>toggleExpand(entry.key)}
-              >{isOpen?<ChevronDown size={13}/>:<ChevronRight size={13}/>}</button>:<span className="embed-pdf-slotted-outline-spacer" aria-hidden="true"/>}
-              <button
-                type="button"
-                className="embed-pdf-slotted-outline-item"
-                title={entry.node.title}
-                onClick={()=>onSelect(entry.node.page)}
-              >
-                <span>{entry.node.title}</span>
-                <small>{entry.node.page}</small>
-              </button>
-            </div>
-          </li>
-        })}
+      {!hasVisible?<p className="embed-pdf-slotted-outline-empty">{needle?t('pdf.noMatchingBookmarks'):t('pdf.outlineEmpty')}</p>:<ul>
+        {tree.map(renderBranch)}
       </ul>}
     </div>
   </div>
 }
-/** The SDK removes closed panels immediately. Retain only its detached pixels for
- * a brief, inert exit; document layout and every real control close immediately. */
-function installNavigationExitMotion(viewer:Viewer,element:EmbedPdfViewerElement){
+/** Animate EmbedPDF sidebars on both dock enter and dock/overlay/bar exit.
+ * The SDK mounts dock panels directly at full width and removes closed panels
+ * immediately; WAAPI dock enter and inert detached-DOM exits keep both smooth
+ * without interfering with layout, resizing, or focus. */
+function installPanelMotion(viewer:Viewer,element:EmbedPdfViewerElement){
   const shadow=element.shadowRoot
   if(!shadow)return()=>{}
-  const navigation=new Set(['thumbnails','outline'])
+  const startPanels=new Set(['thumbnails','outline'])
+  const endPanels=new Set(['search'])
+  const animatedPanels=new Set([...startPanels,...endPanels])
+  const sideOf=(id:string):'start'|'end'=>endPanels.has(id)?'end':'start'
+  const sameSideSet=(side:'start'|'end')=>side==='end'?endPanels:startPanels
   const reduced=window.matchMedia('(prefers-reduced-motion: reduce)')
-  type Exit={id:string;panel:HTMLElement;parent:HTMLElement;left:number;top:number;width:number;height:number}
+  type Exit={id:string;side:'start'|'end';present:string;panel:HTMLElement;parent:HTMLElement;left:number;top:number;width:number;height:number}
   const pending=new Map<HTMLElement,Exit>()
-  const ghosts=new Map<HTMLElement,{animation:Animation;timer:number}>()
+  const ghosts=new Map<HTMLElement,{side:'start'|'end';animation:Animation;timer:number}>()
+  const enterAnims=new Map<HTMLElement,{animation:Animation;cleanup:()=>void}>()
+  const seenPanels=new WeakSet<HTMLElement>()
+  const recentCloseBySide=new Map<'start'|'end',number>()
   let live=true,stopShell=()=>{}
   const removeGhost=(ghost:HTMLElement)=>{const entry=ghosts.get(ghost);ghosts.delete(ghost);if(entry){clearTimeout(entry.timer);entry.animation.cancel()}ghost.remove()}
-  const clear=()=>{pending.clear();for(const ghost of [...ghosts.keys()])removeGhost(ghost)}
+  const clearSideGhosts=(side:'start'|'end')=>{for(const [ghost,entry] of [...ghosts.entries()])if(entry.side===side)removeGhost(ghost)}
+  const stopEnter=(panel:HTMLElement)=>{const entry=enterAnims.get(panel);if(!entry)return;enterAnims.delete(panel);entry.animation.cancel();entry.cleanup()}
+  const clearAll=()=>{pending.clear();for(const ghost of [...ghosts.keys()])removeGhost(ghost);for(const panel of [...enterAnims.keys()])stopEnter(panel)}
+
+  const animateDockEnter=(panel:HTMLElement)=>{
+    if(!live||reduced.matches||seenPanels.has(panel))return
+    const id=panel.getAttribute('data-epdf-panel')||''
+    if(!animatedPanels.has(id)||panel.getAttribute('data-present')!=='dock'||typeof panel.animate!=='function')return
+    seenPanels.add(panel)
+    const side=sideOf(id)
+    const switchedSameSide=performance.now()-(recentCloseBySide.get(side)??-1000)<100
+    if(switchedSameSide){
+      const anim=panel.animate([{opacity:0.4},{opacity:1}],{duration:140,easing:'ease'})
+      const cleanup=()=>{}
+      enterAnims.set(panel,{animation:anim,cleanup})
+      void anim.finished.finally(()=>{if(enterAnims.get(panel)?.animation===anim)enterAnims.delete(panel)})
+      return
+    }
+    const targetWidth=Math.round(panel.getBoundingClientRect().width)
+    if(!targetWidth)return
+    const prevOverflow=panel.style.overflow
+    panel.style.overflow='hidden'
+    const lockedChildren:Array<{el:HTMLElement;prevMinWidth:string}>=[]
+    for(const child of Array.from(panel.children)){
+      if(!(child instanceof HTMLElement)||child.hasAttribute('data-epdf-panel-edge'))continue
+      lockedChildren.push({el:child,prevMinWidth:child.style.minWidth})
+      child.style.minWidth=`${targetWidth}px`
+    }
+    const cleanup=()=>{
+      panel.style.overflow=prevOverflow
+      for(const item of lockedChildren)item.el.style.minWidth=item.prevMinWidth
+    }
+    const anim=panel.animate([{width:'0px',opacity:0},{width:`${targetWidth}px`,opacity:1}],{duration:220,easing:'cubic-bezier(.22,.8,.25,1)'})
+    enterAnims.set(panel,{animation:anim,cleanup})
+    void anim.finished.finally(()=>{if(enterAnims.get(panel)?.animation===anim){enterAnims.delete(panel);cleanup()}})
+  }
+
+  const scanNewPanels=()=>{
+    if(!live||reduced.matches)return
+    for(const panel of shadow.querySelectorAll<HTMLElement>('[data-epdf-panel][data-present="dock"]')){
+      if(!seenPanels.has(panel))animateDockEnter(panel)
+    }
+  }
+
+  // Mark any already-mounted panels on initialization so they don't animate retroactively.
+  for(const panel of shadow.querySelectorAll<HTMLElement>('[data-epdf-panel]'))seenPanels.add(panel)
+
   const finishRemoved=()=>{
     for(const [panel,exit] of pending){
       if(panel.isConnected)continue
@@ -650,27 +731,44 @@ function installNavigationExitMotion(viewer:Viewer,element:EmbedPdfViewerElement
       panel.inert=true;panel.setAttribute('aria-hidden','true')
       panel.querySelector<HTMLElement>('[data-epdf-panel-header]')?.setAttribute('hidden','')
       for(const slot of panel.querySelectorAll('slot'))slot.remove()
-      Object.assign(panel.style,{position:'absolute',inset:'0',width:'100%',height:'100%',minWidth:'0',maxWidth:'none',margin:'0',transform:'none',translate:'none',transition:'none',pointerEvents:'none'})
+      Object.assign(panel.style,{position:'absolute',inset:'0',width:'100%',height:'100%',minWidth:'0',maxWidth:'none',margin:'0',transform:'none',translate:'none',transition:'none',animation:'none',pointerEvents:'none'})
       ghost.append(panel);exit.parent.append(ghost)
-      const direction=getComputedStyle(exit.parent).direction==='rtl'?'100%':'-100%'
-      const animation=ghost.animate([{transform:'translateX(0)',opacity:1},{transform:`translateX(${direction})`,opacity:0}],{duration:180,easing:'cubic-bezier(.22,.75,.25,1)',fill:'both'})
-      const timer=window.setTimeout(()=>removeGhost(ghost),220)
-      ghosts.set(ghost,{animation,timer})
+      let animation:Animation
+      if(exit.present==='bar'){
+        animation=ghost.animate([{transform:'translateY(0) scale(1)',opacity:1},{transform:'translateY(-8px) scale(.985)',opacity:0}],{duration:180,easing:'cubic-bezier(.22,.8,.25,1)',fill:'both'})
+      }else{
+        const rtl=getComputedStyle(exit.parent).direction==='rtl'
+        const direction=(exit.side==='end')!==rtl?'100%':'-100%'
+        animation=ghost.animate([{transform:'translateX(0)',opacity:1},{transform:`translateX(${direction})`,opacity:0}],{duration:200,easing:'cubic-bezier(.22,.8,.25,1)',fill:'both'})
+      }
+      const timer=window.setTimeout(()=>removeGhost(ghost),240)
+      ghosts.set(ghost,{side:exit.side,animation,timer})
       void animation.finished.then(()=>removeGhost(ghost),()=>removeGhost(ghost))
     }
+    scanNewPanels()
   }
+  const onPointerDown=(event:Event)=>{
+    const target=event.target as HTMLElement|null
+    if(target?.closest?.('[data-epdf-panel-edge]')){
+      for(const panel of [...enterAnims.keys()])stopEnter(panel)
+    }
+  }
+  shadow.addEventListener('pointerdown',onPointerDown,true)
   const observer=new MutationObserver(finishRemoved)
   observer.observe(shadow,{childList:true,subtree:true})
   const stopWatch=viewer.watch(()=>viewer.tryGet('shell'),shell=>{
-    stopShell();clear();stopShell=()=>{}
+    stopShell();clearAll();stopShell=()=>{}
     if(!shell)return
     const closed=shell.onSurfaceClosed(({id})=>{
-      if(!navigation.has(id))return
-      clear()
-      // A switch should immediately show the new panel, without an old overlay.
-      if(reduced.matches||[...navigation].some(other=>other!==id&&shell.isOpen(other)))return
+      if(!animatedPanels.has(id))return
+      const side=sideOf(id)
+      recentCloseBySide.set(side,performance.now())
+      clearSideGhosts(side)
+      // A switch on the same side should immediately show the new panel, without an old overlay.
+      if(reduced.matches||[...sameSideSet(side)].some(other=>other!==id&&shell.isOpen(other)))return
       const panel=shadow.querySelector<HTMLElement>(`[data-epdf-panel="${id}"]`),parent=panel?.parentElement
       if(!panel||!parent||typeof panel.animate!=='function')return
+      stopEnter(panel)
       const rect=panel.getBoundingClientRect(),base=parent.getBoundingClientRect()
       if(!rect.width||!rect.height)return
       if(panel.contains(shadow.activeElement)){
@@ -678,16 +776,19 @@ function installNavigationExitMotion(viewer:Viewer,element:EmbedPdfViewerElement
         Array.from(shadow.querySelectorAll<HTMLButtonElement>('[part~="toolbar-main"] button')).find(button=>button.getAttribute('aria-label')===label)?.focus()
       }
       const scaleX=parent.offsetWidth?base.width/parent.offsetWidth:1,scaleY=parent.offsetHeight?base.height/parent.offsetHeight:1
-      pending.set(panel,{id,panel,parent,left:(rect.left-base.left)/scaleX+parent.scrollLeft,top:(rect.top-base.top)/scaleY+parent.scrollTop,width:rect.width/scaleX,height:rect.height/scaleY})
+      pending.set(panel,{id,side,present:panel.getAttribute('data-present')||'dock',panel,parent,left:(rect.left-base.left)/scaleX+parent.scrollLeft,top:(rect.top-base.top)/scaleY+parent.scrollTop,width:rect.width/scaleX,height:rect.height/scaleY})
       queueMicrotask(finishRemoved)
     })
-    const opened=shell.onSurfaceOpened(clear)
+    const opened=shell.onSurfaceOpened(({id})=>{
+      if(animatedPanels.has(id))clearSideGhosts(sideOf(id))
+      queueMicrotask(scanNewPanels)
+    })
     stopShell=()=>{closed();opened()}
   },{immediate:true})
-  const resize=new ResizeObserver(clear)
+  const resize=new ResizeObserver(clearAll)
   resize.observe(element)
-  reduced.addEventListener('change',clear)
-  return()=>{live=false;stopWatch();stopShell();observer.disconnect();resize.disconnect();reduced.removeEventListener('change',clear);clear()}
+  reduced.addEventListener('change',clearAll)
+  return()=>{live=false;shadow.removeEventListener('pointerdown',onPointerDown,true);stopWatch();stopShell();observer.disconnect();resize.disconnect();reduced.removeEventListener('change',clearAll);clearAll()}
 }
 
 class ReaderBoundary extends Component<{children:ReactNode;onError?: (message:string)=>void;onFallback?:()=>void},{failed:boolean}>{
