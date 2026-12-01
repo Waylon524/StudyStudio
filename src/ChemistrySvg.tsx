@@ -218,13 +218,14 @@ export const ChemistrySvg = memo(function ChemistrySvg({ svg, source, inline = f
   if (!drawing) return <span className="chem-svg-error" role="alert">{t('chem.svgError')}</span>
   const [, , width, height] = drawing.viewBox, cap = kind === 'molecule' ? (inline ? 11 : 15) : kind === 'reaction' ? 24 : 32
   const isFormulaText = kind === 'equation' || kind === 'formula'
-  // Equation/formula SVGs use 13 SVG-unit Times New Roman text; dividing by 10.6
-  // scales them to ~1.226em (~17px in 14px prose), matching KaTeX's 1.21em formulas.
+  // All chemistry SVGs (molecule, reaction, mechanism, equation, formula) share
+  // chem_style.py's 13-unit Times New Roman coordinate system. Dividing by 12
+  // yields 1.083em (~16.25px in 15px prose), unifying equations with structural
+  // reactions while optically matching .markdown .katex (1.13em Computer Modern).
+  const SVG_UNITS_PER_EM = 12
   const style: CSSProperties = kind === 'molecule'
-    ? { width: `min(${width / 16}em, ${cap * width / height}em, 100%)`, aspectRatio: `${width} / ${height}` }
-    : isFormulaText
-      ? { width: `min(${width / 10.6}em, 100%)`, minWidth: `${width / 13.5}em`, aspectRatio: `${width} / ${height}` }
-      : { width: `min(${width / 16}em, 100%)`, minWidth: `${width / 22}em`, aspectRatio: `${width} / ${height}` }
+    ? { width: `min(${width / SVG_UNITS_PER_EM}em, ${cap * width / height}em, 100%)`, aspectRatio: `${width} / ${height}` }
+    : { width: `min(${width / SVG_UNITS_PER_EM}em, 100%)`, minWidth: `${width / (isFormulaText ? 14.5 : 18)}em`, aspectRatio: `${width} / ${height}` }
   let moleculeSource = source
   if (kind === 'molecule' && source.trim().startsWith('{')) {
     try {
