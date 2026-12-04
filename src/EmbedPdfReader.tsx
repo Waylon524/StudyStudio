@@ -86,7 +86,33 @@ function readerLayout(layout:Layout){
     present:{compact:'overlay',medium:'overlay',expanded:'dock'},
   }).add('study:quote-text',{to:'selection',group:'selection'}).add('study:quote-region',{to:'snapshot',group:'snapshot'})
 }
-type ReaderAppState={isComposing:()=>boolean;focusQuestion:()=>void;canFocusQuestion:()=>boolean;quoteRegion:()=>void;canQuoteRegion:()=>boolean}
+type ReaderAppState={
+  isComposing:()=>boolean
+  canQuoteText:()=>boolean
+  beginTextQuote:()=>number
+  commitTextQuote:(request:number,page:number,text:string)=>boolean
+  quoteRegion:()=>void
+  canQuoteRegion:()=>boolean
+}
+type ReaderCommandContext=Parameters<NonNullable<CommandDefinition<ReaderAppState>['run']>>[0]
+type ComparableTextRange={start:{page:{objectNumber:number};index:number};end:{page:{objectNumber:number};index:number}}
+function sameTextRange(a:ComparableTextRange|null|undefined,b:ComparableTextRange|null|undefined){
+  return Boolean(a&&b&&a.start.page.objectNumber===b.start.page.objectNumber&&a.start.index===b.start.index&&a.end.page.objectNumber===b.end.page.objectNumber&&a.end.index===b.end.index)
+}
+function quotableTextSelection(context:ReaderCommandContext){
+  const docId=context.documentId
+  if(!docId)return null
+  const selection=context.tryGet('selection'),stage=context.tryGet('stage')
+  if(!selection||!stage||!selection.hasSelection()||!selection.canCopy())return null
+  const range=selection.getRange()
+  if(!range)return null
+  const first=context.viewer.documents.getPageIndex(range.start.page,docId)
+  const last=context.viewer.documents.getPageIndex(range.end.page,docId)
+  const current=stage.getCurrentPageIndex()
+  // Quotes always name one real PDF page, never text from menus or sidebars.
+  if(first<0||first!==current||last!==current)return null
+  return {docId,selection,stage,range,pageIndex:current}
+}
 const hiddenTools = ['tool:insert-text','tool:replace-text','tool:callout','tool:arrow','tool:polyline','tool:polygon','tool:cloud','tool:ink','tool:ink-highlight','tool:note','tool:link','tool:strikeout','tool:squiggly']
 const commands:ViewerConfig<ReaderAppState>['commands'] = [
   {id:'panel:outline',visible:context=>context.viewer.documents.getActive()?.status==='ready',enabled:context=>context.viewer.documents.getActive()?.status==='ready'},
@@ -114,12 +140,34 @@ const commands:ViewerConfig<ReaderAppState>['commands'] = [
       if(ending)await ending
     },
   })),
-  ...['text','region'].map((kind):CommandDefinition<ReaderAppState>=>({
-    id:'study:quote-'+kind,label:'引用到对话',labelKey:'study.quote',icon:'comment',
-    visible:context=>context.appState.canFocusQuestion(),
-    enabled:context=>kind==='region'?context.appState.canQuoteRegion():context.appState.canFocusQuestion(),
-    run:context=>kind==='region'?context.appState.quoteRegion():context.appState.focusQuestion(),
-  })),
+  {
+    id:'study:quote-text',label:'引用到对话',labelKey:'study.quote',icon:'comment',
+    visible:context=>Boolean(context.tryGet('selection')?.hasSelection())&&context.appState.canQuoteText(),
+    enabled:context=>context.appState.canQuoteText()&&Boolean(quotableTextSelection(context)),
+    run:async context=>{
+      const target=quotableTextSelection(context)
+      if(!target||!context.appState.canQuoteText())return
+      const request=context.appState.beginTextQuote()
+      let raw=''
+      try{
+        raw=await target.selection.readTextInRange(target.range,{signal:context.signal})
+      }catch{
+        /* Copy-restricted PDFs remain readable. */
+        return
+      }
+      const text=raw.trim()
+      if(!text||context.signal?.aborted)return
+      if(context.viewer.documents.getActiveId()!==target.docId||target.stage.getCurrentPageIndex()!==target.pageIndex)return
+      if(!context.appState.commitTextQuote(request,target.pageIndex+1,text))return
+      if(sameTextRange(target.selection.getRange(),target.range))target.selection.clear()
+    },
+  },
+  {
+    id:'study:quote-region',label:'引用到对话',labelKey:'study.quote',icon:'comment',
+    visible:context=>Boolean(context.tryGet('render')?.getSnapshot())&&context.appState.canQuoteRegion(),
+    enabled:context=>context.appState.canQuoteRegion(),
+    run:context=>context.appState.quoteRegion(),
+  },
 ]
 const strings:ViewerConfig['strings'] = {
   en:{
@@ -190,8 +238,6 @@ function DocumentReader(props:EmbedPdfReaderProps){
   const downloadUrls=useRef(new Map<string,ReturnType<typeof setTimeout>>())
   const callbacks=useRef(props)
   const lastRead=useRef(0)
-  const localGesture=useRef(false)
-  const suppressClear=useRef(false)
   const composing=useRef(false)
   callbacks.current=props
   viewerRef.current=viewer
@@ -208,8 +254,14 @@ function DocumentReader(props:EmbedPdfReaderProps){
   const canQuoteRegion=()=>!!callbacks.current.onRegionSelectionChange&&!!currentRegion()
   const appState=useMemo<ReaderAppState>(()=>({
     isComposing:()=>composing.current,
-    focusQuestion:()=>callbacks.current.onFocusQuestion?.(),
-    canFocusQuestion:()=>!!callbacks.current.onFocusQuestion,
+    canQuoteText:()=>!!callbacks.current.onTextSelectionChange,
+    beginTextQuote:()=>++lastRead.current,
+    commitTextQuote:(request,pageNumber,text)=>{
+      if(!alive.current||request!==lastRead.current||!callbacks.current.onTextSelectionChange)return false
+      callbacks.current.onTextSelectionChange({sourceId:callbacks.current.source.id,page:pageNumber,text})
+      callbacks.current.onFocusQuestion?.()
+      return true
+    },
     canQuoteRegion,
     quoteRegion:()=>{const selection=currentRegion();if(!selection||!callbacks.current.onRegionSelectionChange)return;callbacks.current.onRegionSelectionChange(selection);callbacks.current.onFocusQuestion?.()},
   }),[])
@@ -251,35 +303,19 @@ function DocumentReader(props:EmbedPdfReaderProps){
   useEffect(()=>{
     if(!viewer)return
     let disposeDocument=()=>{}
-    let alive=true
     const attach=()=>{
       const info=viewer.documents.getActive()
       if(info?.status!=='ready')return
       disposeDocument()
-      const doc=viewer.forDocument(info.id),stage=doc.get('stage'),selection=doc.get('selection'),render=doc.get('render')
-      let disposed=false
+      const doc=viewer.forDocument(info.id),stage=doc.get('stage'),render=doc.get('render')
       setPageCount(info.pageCount)
       const requested=Math.max(0,Math.min(info.pageCount-1,(callbacks.current.page||1)-1))
       stage.goToPage(requested,{behavior:'instant'})
       if(requested+1!==callbacks.current.page)callbacks.current.onPageChange(requested+1)
       const pageChanged=stage.onPageChanged(({pageIndex})=>{
+        ++lastRead.current
         stagedRegion.current=null;render.clearSnapshot()
         if(pageIndex>=0&&pageIndex+1!==callbacks.current.page)callbacks.current.onPageChange(pageIndex+1)
-      })
-      const committed=selection.onCommitted(({range})=>{
-        const first=viewer.documents.getPageIndex(range.start.page,info.id)
-        const last=viewer.documents.getPageIndex(range.end.page,info.id)
-        const current=stage.getCurrentPageIndex()
-        // Quotes always name one real PDF page, never text from menus or sidebars.
-        if(first!==current||last!==current)return
-        const request=++lastRead.current
-        void selection.readTextInRange(range).then(text=>{
-          if(alive&&!disposed&&request===lastRead.current&&text.trim())callbacks.current.onTextSelectionChange?.({sourceId:source.id,page:current+1,text:text.trim()})
-        }).catch(()=>{/* Copy-restricted PDFs remain readable. */})
-      })
-      const cleared=selection.onCleared(()=>{
-        ++lastRead.current
-        if(!suppressClear.current&&localGesture.current)callbacks.current.onTextSelectionChange?.(null)
       })
       const snapshot=render.onSnapshotChanged(({snapshot})=>{
         if(!snapshot){stagedRegion.current=null;return}
@@ -293,7 +329,7 @@ function DocumentReader(props:EmbedPdfReaderProps){
         const w=Math.min(1-x,snapshot.rect.width/width),h=Math.min(1-y,snapshot.rect.height/height)
         if(w>0&&h>0&&index===stage.getCurrentPageIndex())stagedRegion.current={sourceId:source.id,page:index+1,region:{x,y,width:w,height:h}}
       })
-      disposeDocument=()=>{disposed=true;pageChanged();committed();cleared();snapshot()}
+      disposeDocument=()=>{pageChanged();snapshot()}
       setError('')
     }
     const opened=viewer.documents.onOpened(attach)
@@ -302,34 +338,31 @@ function DocumentReader(props:EmbedPdfReaderProps){
       setError(message);callbacks.current.onReaderError?.(message)
     })
     attach()
-    return()=>{alive=false;++lastRead.current;opened();failed();disposeDocument()}
+    return()=>{++lastRead.current;opened();failed();disposeDocument()}
   },[viewer,source.id])
 
-  useEffect(()=>{setPageDraft(String(page||1));stagedRegion.current=null;viewer?.tryGet('render')?.clearSnapshot()},[viewer,page])
+  useEffect(()=>{++lastRead.current;setPageDraft(String(page||1));stagedRegion.current=null;viewer?.tryGet('render')?.clearSnapshot()},[viewer,page])
   useEffect(()=>{
     const stage=viewer?.tryGet('stage')
     if(stage&&stage.getCurrentPageIndex()!==page-1)stage.goToPage(Math.max(0,page-1),{behavior:'instant'})
   },[viewer,page])
   useEffect(()=>{
-    ++lastRead.current;suppressClear.current=true
-    stagedRegion.current=null;viewer?.tryGet('render')?.clearSnapshot()
+    ++lastRead.current
     viewer?.tryGet('selection')?.clear()
-    suppressClear.current=false
+    if(!callbacks.current.regionSelection){
+      stagedRegion.current=null
+      viewer?.tryGet('render')?.clearSnapshot()
+    }
   },[viewer,textSelectionReset])
   useEffect(()=>{
     if(!regionSelection){stagedRegion.current=null;viewer?.tryGet('render')?.clearSnapshot()}
   },[viewer,regionSelection])
   useEffect(()=>{
-    const pointer=(event:PointerEvent)=>{
-      const path=event.composedPath()
-      localGesture.current=!!root.current&&path.includes(root.current)&&!path.some(node=>node instanceof HTMLElement&&(node.matches('button,input,textarea,select,[contenteditable="true"],[role="button"],[role="menuitem"]')))
-    }
     const compositionStart=()=>{composing.current=true},compositionEnd=()=>{composing.current=false}
     const element=root.current
     element?.addEventListener('compositionstart',compositionStart,true)
     element?.addEventListener('compositionend',compositionEnd,true)
-    window.document.addEventListener('pointerdown',pointer,true)
-    return()=>{window.document.removeEventListener('pointerdown',pointer,true);element?.removeEventListener('compositionstart',compositionStart,true);element?.removeEventListener('compositionend',compositionEnd,true)}
+    return()=>{element?.removeEventListener('compositionstart',compositionStart,true);element?.removeEventListener('compositionend',compositionEnd,true)}
   },[])
   useEffect(()=>{
     if(!viewer)return

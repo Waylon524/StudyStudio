@@ -27,6 +27,7 @@ export type PdfReaderProps = {
   onTextSelectionChange?:(selection:PdfTextSelection|null)=>void
   textSelectionReset?:number
   onAskSelection?:()=>void
+  onFocusQuestion?:()=>void
   onRegionSelectionChange?:(selection:PdfRegionSelection|null)=>void
   regionSelection?:PdfRegionSelection|null
   keyboardEnabled?:boolean
@@ -49,7 +50,7 @@ export function PdfReader(props:PdfReaderProps) {
 }
 
 /** One canvas per render avoids overlapping PDF.js operations during fast page changes. */
-function DocumentReader({courseId,source,page,onPageChange,onClose,onReaderError,onTextSelectionChange,textSelectionReset=0,onAskSelection,onRegionSelectionChange,regionSelection,keyboardEnabled=true,annotationReadOnly=false,annotationUpdates,outlineUpdates}:PdfReaderProps) {
+function DocumentReader({courseId,source,page,onPageChange,onClose,onReaderError,onTextSelectionChange,textSelectionReset=0,onAskSelection,onFocusQuestion,onRegionSelectionChange,regionSelection,keyboardEnabled=true,annotationReadOnly=false,annotationUpdates,outlineUpdates}:PdfReaderProps) {
   const {locale,t}=useI18n()
   const [document,setDocument] = useState<PDFDocumentProxy|null>(null)
   const [pages,setPages] = useState(0)
@@ -66,6 +67,7 @@ function DocumentReader({courseId,source,page,onPageChange,onClose,onReaderError
   const [outline,setOutline] = useState<PdfOutlineItem[]>([])
   const [outlineGeneration,setOutlineGeneration] = useState<PdfOutlineGenerationState>({status:'idle',error:null})
   const [outlinePollTick,setOutlinePollTick] = useState(0)
+  const [stagedTextSelection,setStagedTextSelection] = useState<PdfTextSelection|null>(null)
   const [confirmRegenerateOpen,setConfirmRegenerateOpen] = useState(false)
   const regenerateCancelRef = useRef<HTMLButtonElement>(null)
   const readerRef = useRef<HTMLElement>(null)
@@ -78,25 +80,25 @@ function DocumentReader({courseId,source,page,onPageChange,onClose,onReaderError
   const reportedSelection = useRef<PdfTextSelection|null>(null)
   const selectionGesture = useRef<number|null>(null)
   const sheetRef = useRef<HTMLDivElement>(null)
-  const callbacks = useRef({onPageChange,onReaderError,onTextSelectionChange})
+  const callbacks = useRef({onPageChange,onReaderError,onTextSelectionChange,onFocusQuestion})
   const currentPage = useRef(page)
   const zoomRef = useRef(1)
   const fitWidthRef = useRef(0)
   const lastRender = useRef<{page:number;baseWidth:number;baseHeight:number;canvasWidth:number;canvasHeight:number}|null>(null)
   const dragRef = useRef<{pointerId:number;x:number;y:number;left:number;top:number;active:boolean}|null>(null)
-  callbacks.current = {onPageChange,onReaderError,onTextSelectionChange}
+  callbacks.current = {onPageChange,onReaderError,onTextSelectionChange,onFocusQuestion}
   currentPage.current = page
   zoomRef.current = zoom
 
   // Invalidate synchronously on unmount, before old asynchronous work can report
   // an error or publish a canvas into the next document's UI.
   useLayoutEffect(()=>{alive.current=true;return()=>{alive.current=false;disposeTextLayer()}},[])
-  useEffect(()=>{setDraft(String(page || 1))},[page])
+  useEffect(()=>{setDraft(String(page || 1));reportedSelection.current=null;setStagedTextSelection(null)},[page])
   useEffect(()=>{
     if(textLayerRef.current&&textLayerRef.current.page!==page)disposeTextLayer()
   },[page])
   useEffect(()=>{
-    reportedSelection.current=null;selectionGesture.current=null
+    reportedSelection.current=null;selectionGesture.current=null;setStagedTextSelection(null)
     const selection=window.getSelection(),host=textLayerHostRef.current
     if(selection&&host&&(host.contains(selection.anchorNode)||host.contains(selection.focusNode)))selection.removeAllRanges()
     // Clearing a parent-owned quote does not report another selection change.
@@ -144,7 +146,17 @@ function DocumentReader({courseId,source,page,onPageChange,onClose,onReaderError
     if(next===undefined||!next&&!explicit)return
     if(next?.sourceId===previous?.sourceId&&next?.page===previous?.page&&next?.text===previous?.text)return
     reportedSelection.current=next
-    callbacks.current.onTextSelectionChange?.(next)
+    setStagedTextSelection(next)
+  }
+  function quoteStagedTextSelection(){
+    const selection=reportedSelection.current??readTextSelection()
+    if(!selection||!callbacks.current.onTextSelectionChange)return
+    callbacks.current.onTextSelectionChange(selection)
+    reportedSelection.current=null
+    setStagedTextSelection(null)
+    const domSelection=window.getSelection(),host=textLayerHostRef.current
+    if(domSelection&&host&&(host.contains(domSelection.anchorNode)||host.contains(domSelection.focusNode)))domSelection.removeAllRanges()
+    callbacks.current.onFocusQuestion?.()
   }
   useEffect(()=>{
     const reader=readerRef.current,stage=stageRef.current
@@ -474,7 +486,9 @@ function DocumentReader({courseId,source,page,onPageChange,onClose,onReaderError
   return <section className="pdf-reader" ref={readerRef} aria-label={t('pdf.readingAria',{name:source.name})}>
     <header className="pdf-reader-header">
       <strong className="pdf-reader-title" title={source.name}>{source.name}</strong>
-      {onAskSelection&&<button type="button" className="pdf-reader-selection-ask" onPointerDown={event=>event.preventDefault()} onClick={onAskSelection}>{regionSelection?.sourceId===source.id&&regionSelection.page===actualPage?t('pdf.askRegion'):t('pdf.askSelection')}</button>}
+      {stagedTextSelection&&onTextSelectionChange
+        ?<button type="button" className="pdf-reader-selection-ask" onPointerDown={event=>event.preventDefault()} onClick={quoteStagedTextSelection} title={t('doc.quoteSelectionTitle')}>{t('doc.quoteSelection')}</button>
+        :onAskSelection&&<button type="button" className="pdf-reader-selection-ask" onPointerDown={event=>event.preventDefault()} onClick={onAskSelection}>{regionSelection?.sourceId===source.id&&regionSelection.page===actualPage?t('pdf.askRegion'):t('pdf.askSelection')}</button>}
       <a className="pdf-reader-icon" href={source.url} download={source.name} aria-label={t('pdf.downloadNamed',{name:source.name})} title={t('pdf.downloadNamed',{name:source.name})}><Download size={17}/></a>
       <button type="button" className="pdf-reader-icon" onClick={onClose} aria-label={t('pdf.closeReader')} title={t('pdf.closeReader')}><X size={18}/></button>
     </header>

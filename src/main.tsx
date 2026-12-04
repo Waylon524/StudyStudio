@@ -73,7 +73,7 @@ function LegacyFallbackReader(props:PdfReaderProps){
 const CoursePdfReader=memo(function CoursePdfReader({annotationUpdates,outlineUpdates,onFocusQuestion,onNoteSaved,...props}:PdfReaderProps&{annotationUpdates?:PdfAnnotationUpdate;outlineUpdates?:PdfOutlineUpdate;onFocusQuestion?:()=>void;onNoteSaved?:()=>void}){
  const [fallback,setFallback]=useState(false)
  const handleViewerError=useCallback(()=>setFallback(true),[])
- return <Suspense fallback={null}>{fallback?<LegacyFallbackReader {...props} annotationUpdates={annotationUpdates} outlineUpdates={outlineUpdates}/>:<EmbeddedPdfReader {...props} annotationUpdates={annotationUpdates} outlineUpdates={outlineUpdates} onFocusQuestion={onFocusQuestion} onNoteSaved={onNoteSaved} onViewerError={handleViewerError}/>}</Suspense>
+ return <Suspense fallback={null}>{fallback?<LegacyFallbackReader {...props} annotationUpdates={annotationUpdates} outlineUpdates={outlineUpdates} onFocusQuestion={onFocusQuestion}/>:<EmbeddedPdfReader {...props} annotationUpdates={annotationUpdates} outlineUpdates={outlineUpdates} onFocusQuestion={onFocusQuestion} onNoteSaved={onNoteSaved} onViewerError={handleViewerError}/>}</Suspense>
 })
 function pdfSelectionPreview(text:string){
  const characters=Array.from(text.replace(/\s+/g,' ').trim())
