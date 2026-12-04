@@ -102,7 +102,8 @@ jobs:
             check-import-organizer \
             check-import-state \
             check-chat-attachments \
-            check-study-enhancements
+            check-study-enhancements \
+            check-pdf-bookmarks
           do
             echo "Running scripts/${check}.mjs..."
             node "scripts/${check}.mjs"

@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react'
 import type {ReactNode} from 'react'
-import {BookOpen,CalendarDays,FileText,FolderOpen,GraduationCap,Layers,Search,Settings,Sparkles,Target,X} from 'lucide-react'
+import {BookOpen,CalendarDays,FileText,FolderOpen,GraduationCap,Layers,Plus,Search,Settings,Sparkles,Target,X} from 'lucide-react'
 import type {Source} from './CourseContextPanel'
 import type {PracticeDeckMode} from './PracticeDeckReader'
 import {useI18n} from './i18n'
@@ -34,10 +34,11 @@ type Props={
   onSearchChat:()=>void
   onChangeStudyMode:(mode:StudyMode)=>void
   onRevealFolder:()=>void
+  onNewCourse?:()=>void
   onOpenSettings:()=>void
 }
 
-export function CommandPalette({open,onClose,courses,activeCourseId,sources,studyMode,busy,onSelectCourse,onOpenSource,onOpenPracticeDeck,onOpenSchedule,onSearchChat,onChangeStudyMode,onRevealFolder,onOpenSettings}:Props){
+export function CommandPalette({open,onClose,courses,activeCourseId,sources,studyMode,busy,onSelectCourse,onOpenSource,onOpenPracticeDeck,onOpenSchedule,onSearchChat,onChangeStudyMode,onRevealFolder,onNewCourse,onOpenSettings}:Props){
   const {t,courseDisplayName,folderDisplayName}=useI18n()
   const [query,setQuery]=useState('')
   const [activeIndex,setActiveIndex]=useState(0)
@@ -120,6 +121,16 @@ export function CommandPalette({open,onClose,courses,activeCourseId,sources,stud
         icon:<FolderOpen size={15}/>,
         run:onRevealFolder,
       },
+      ...(onNewCourse&&!busy?[{
+        id:'action:new-course',
+        group:'action' as const,
+        title:t('cmd.newCourse'),
+        subtitle:t('cmd.newCourseDesc'),
+        keywords:'new add create course 新建 添加 创建 课程',
+        icon:<Plus size={15}/>,
+        badge:'⌘N',
+        run:onNewCourse,
+      }]:[]),
       {
         id:'action:settings',
         group:'action',
@@ -162,7 +173,7 @@ export function CommandPalette({open,onClose,courses,activeCourseId,sources,stud
     }
 
     return items
-  },[courses,activeCourseId,sources,studyMode,busy,t,courseDisplayName,folderDisplayName,onSelectCourse,onOpenSource,onOpenPracticeDeck,onOpenSchedule,onSearchChat,onChangeStudyMode,onRevealFolder,onOpenSettings])
+  },[courses,activeCourseId,sources,studyMode,busy,t,courseDisplayName,folderDisplayName,onSelectCourse,onOpenSource,onOpenPracticeDeck,onOpenSchedule,onSearchChat,onChangeStudyMode,onRevealFolder,onNewCourse,onOpenSettings])
 
   const filtered=useMemo(()=>{
     const tokens=query.trim().toLowerCase().split(/\s+/).filter(Boolean)

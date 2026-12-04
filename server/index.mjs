@@ -19,6 +19,7 @@ import {pdfSelectionContext} from './pdf-selection-context.mjs';
 import {PdfAnnotations} from './pdf-annotations.mjs';
 import {annotatePdf} from './pdf-annotation-tool.mjs';
 import {PdfOutlines,PdfOutlineGenerator} from './pdf-outlines.mjs';
+import {PdfBookmarks} from './pdf-bookmarks.mjs';
 import {managePdfOutline} from './pdf-outline-tool.mjs';
 import {writeWorkspaceFileForAgent} from './workspace-write-tool.mjs';
 import {boundPdfRegion} from '../shared/pdf-markup.mjs';
@@ -142,6 +143,7 @@ const store=new LearningStore();
 const courseSearch=new CourseSearch({store});
 const pdfAnnotations=new PdfAnnotations({store});
 const pdfOutlines=new PdfOutlines({store});
+const pdfBookmarks=new PdfBookmarks({store});
 const organizingPractice=new Map();
 const bridge=new CodexBridge(), clients=new Map(), resumed=new Set(), activeTurns=new Map(), freshThreads=new Map();
 const requirements=new CourseRequirements(store);
@@ -523,6 +525,29 @@ const server=http.createServer(async(req,res)=>{
       }catch(error){if(error instanceof TypeError||error instanceof SyntaxError)throw httpError(400,error.message);throw error}
     }finally{release()}
   }
+  const bookmarksRoute=/^\/api\/courses\/([0-9a-z-]+)\/pdf-bookmarks$/.exec(url.pathname);
+  if(bookmarksRoute){
+    const course=requireActiveCourse(courseById(bookmarksRoute[1])),release=retainCourseWrite(course);
+    try{
+      if(req.method!=='GET'&&req.method!=='POST')return json(res,405,{error:'方法不支持'});
+      try{
+        if(req.method==='GET'){
+          const sourceId=url.searchParams.get('sourceId');
+          const result=await organizer._withFileChange(course,async()=>{
+            requireActiveCourse(course);
+            return pdfBookmarks.get(course,{sourceId});
+          });
+          return json(res,200,result);
+        }
+        const request=await body(req,256*1024);
+        const result=await organizer._withFileChange(course,async()=>{
+          requireActiveCourse(course);
+          return pdfBookmarks.change(course,request);
+        });
+        return json(res,200,result);
+      }catch(error){if(error instanceof TypeError||error instanceof SyntaxError)throw httpError(400,error.message);throw error}
+    }finally{release()}
+  }
   const cr=/^\/api\/courses\/([0-9a-z-]+)\/(learning|workspace|instructions|attachments|answer-images|attempts|reveal|feedback|files\/list|files\/read|files\/write|notes|search|epub|epub-image|spreadsheet|mode|reveal-folder|study\/register|sources|sources\/select|sources\/move|sources\/move-batch|sources\/rename|sources\/delete|folders|folders\/rename|folders\/delete|reader|requirements|imports|imports\/retry|avatar|schedule|schedule\.ics|canvas\/save|canvas\/activity|practice\/organize|practice\/categories|practice\/categories\/rename|practice\/categories\/delete|practice\/questions\/update|practice\/questions\/categorize|practice\/questions\/delete)$/.exec(url.pathname);
   if(cr){const course=requireActiveCourse(courseById(cr[1])),release=req.method==='GET'?()=>{}:retainCourseWrite(course);try{const action=cr[2];
     if(req.method==='GET'&&action==='schedule')return json(res,200,await schedule.list(course));
@@ -674,7 +699,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='POST'&&action==='sources/move'){const v=await body(req);return json(res,200,{source:await organizer.moveAndConfirmSource(course,v)})}
     if(req.method==='POST'&&action==='sources/move-batch'){const v=await body(req);return json(res,200,await organizer.moveAndConfirmSources(course,v))}
     if(req.method==='POST'&&action==='sources/rename'){if(courseTurnBusy(course))throw httpError(409,'当前课程正在回复，请等待回复完成后再重命名文件。');const v=await body(req);return json(res,200,{source:await organizer.renameSource(course,v)})}
-    if(req.method==='POST'&&action==='sources/delete'){if(courseTurnBusy(course))throw httpError(409,'当前课程正在回复，请等待回复完成后再删除文件。');const v=await body(req);return json(res,200,await organizer.deleteSources(course,v.sourceIds,{onSourceDeleted:async sourceId=>{pdfOutlineGenerator.clearSource(course,sourceId);await pdfAnnotations.removeSource(course,sourceId);await pdfOutlines.removeSource(course,sourceId);}}))}
+    if(req.method==='POST'&&action==='sources/delete'){if(courseTurnBusy(course))throw httpError(409,'当前课程正在回复，请等待回复完成后再删除文件。');const v=await body(req);return json(res,200,await organizer.deleteSources(course,v.sourceIds,{onSourceDeleted:async sourceId=>{pdfOutlineGenerator.clearSource(course,sourceId);await pdfAnnotations.removeSource(course,sourceId);await pdfOutlines.removeSource(course,sourceId);await pdfBookmarks.removeSource(course,sourceId);}}))}
     if(req.method==='GET'&&action==='folders')return json(res,200,{folders:await store.listFolders(course)});
     if(req.method==='POST'&&action==='folders'){const v=await body(req);await store.makeFolder(course,v.path);if(course.threadId)sse(course.threadId,{method:'sources/updated',params:{threadId:course.threadId}});return json(res,200,{folders:await store.listFolders(course)})}
     if(req.method==='POST'&&action==='folders/rename'){if(courseTurnBusy(course))throw httpError(409,'当前课程正在回复，请等待回复完成后再重命名分类。');const v=await body(req);return json(res,200,await organizer.renameFolder(course,v))}

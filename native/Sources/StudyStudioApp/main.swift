@@ -160,7 +160,7 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         """
         (()=>{
           const mark=()=>{const root=document.documentElement;if(root&&!root.classList.contains('study-native-window'))root.classList.add('study-native-window')};mark();
-          const chromeSelector='.studio-topbar,.studio-course-add,.embed-pdf-reader-header,.pdf-reader-header,.doc-reader-header,.embed-pdf-download-menu,.pdf-download-menu';
+          const chromeSelector='.studio-topbar,.studio-course-add,.embed-pdf-reader-header,.pdf-reader-header,.doc-reader-header,.embed-pdf-download-menu,.pdf-download-menu,.practice-export-menu,.course-avatar-menu';
           const interactiveSelector='button,a[href],input,select,textarea,summary,[role="button"],[contenteditable="true"]';
           const modalSelector='[aria-modal="true"],dialog[open],.teaching-canvas-backdrop';
           let queued=false;
@@ -335,6 +335,30 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         appMenu.addItem(withTitle: "退出 Study Studio", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let appItem = NSMenuItem(); appItem.submenu = appMenu; menu.addItem(appItem)
 
+        let courseMenu = NSMenu(title: "课程")
+        let addCourse = courseMenu.addItem(withTitle: "新建课程…", action: #selector(newCourse), keyEquivalent: "n")
+        addCourse.keyEquivalentModifierMask = [.command]
+        addCourse.target = self
+        let uploadMaterials = courseMenu.addItem(withTitle: "上传课程资料…", action: #selector(uploadSources), keyEquivalent: "i")
+        uploadMaterials.keyEquivalentModifierMask = [.command, .shift]
+        uploadMaterials.target = self
+        let uploadSlides = courseMenu.addItem(withTitle: "添加 PDF 课件…", action: #selector(uploadCourseware), keyEquivalent: "")
+        uploadSlides.target = self
+        courseMenu.addItem(.separator())
+        let revealFolder = courseMenu.addItem(withTitle: "在访达中显示课程文件夹", action: #selector(revealCourseFolder), keyEquivalent: "r")
+        revealFolder.keyEquivalentModifierMask = [.command, .shift]
+        revealFolder.target = self
+        courseMenu.addItem(.separator())
+        let manageMaterials = courseMenu.addItem(withTitle: "资料与课件管理…", action: #selector(openSettingsMaterials), keyEquivalent: "")
+        manageMaterials.target = self
+        let managePractice = courseMenu.addItem(withTitle: "题库与练习管理…", action: #selector(openSettingsPractice), keyEquivalent: "")
+        managePractice.target = self
+        let manageCourses = courseMenu.addItem(withTitle: "课程管理…", action: #selector(openSettingsCourses), keyEquivalent: "")
+        manageCourses.target = self
+        let manageDaily = courseMenu.addItem(withTitle: "日程与要求管理…", action: #selector(openSettingsDaily), keyEquivalent: "")
+        manageDaily.target = self
+        let courseItem = NSMenuItem(title: "课程", action: nil, keyEquivalent: ""); courseItem.submenu = courseMenu; menu.addItem(courseItem)
+
         let edit = NSMenu(title: "编辑")
         for (title, selector, key) in [("撤销", "undo:", "z"), ("重做", "redo:", "Z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"), ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")] {
             edit.addItem(withTitle: title, action: NSSelectorFromString(selector), keyEquivalent: key)
@@ -345,7 +369,7 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         findInChat.target = self
         let editItem = NSMenuItem(title: "编辑", action: nil, keyEquivalent: ""); editItem.submenu = edit; menu.addItem(editItem)
 
-        let actions = NSMenu(title: "快捷操作")
+        let actions = NSMenu(title: "学习")
         let palette = actions.addItem(withTitle: "命令面板…", action: #selector(openCommandPalette), keyEquivalent: "k")
         palette.keyEquivalentModifierMask = [.command]
         palette.target = self
@@ -361,15 +385,17 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         modeExplain.target = self
         let modeReview = actions.addItem(withTitle: "切换为复习模式", action: #selector(setModeReview), keyEquivalent: "")
         modeReview.target = self
-        actions.addItem(.separator())
-        let revealFolder = actions.addItem(withTitle: "在访达中显示课程文件夹", action: #selector(revealCourseFolder), keyEquivalent: "")
-        revealFolder.target = self
-        let actionsItem = NSMenuItem(title: "快捷操作", action: nil, keyEquivalent: ""); actionsItem.submenu = actions; menu.addItem(actionsItem)
+        let actionsItem = NSMenuItem(title: "学习", action: nil, keyEquivalent: ""); actionsItem.submenu = actions; menu.addItem(actionsItem)
 
         let view = NSMenu(title: "显示")
-        let sidebar = view.addItem(withTitle: "切换侧边栏", action: #selector(toggleSidebar), keyEquivalent: "\\")
+        let sidebar = view.addItem(withTitle: "切换左侧资料栏", action: #selector(toggleSidebar), keyEquivalent: "\\")
         sidebar.keyEquivalentModifierMask = [.command]
         sidebar.target = self
+        let reader = view.addItem(withTitle: "切换右侧阅读器", action: #selector(toggleReader), keyEquivalent: "\\")
+        reader.keyEquivalentModifierMask = [.command, .option]
+        reader.target = self
+        let resetPane = view.addItem(withTitle: "重置分栏宽度", action: #selector(resetLayout), keyEquivalent: "")
+        resetPane.target = self
         view.addItem(.separator())
         let reload = view.addItem(withTitle: "重新载入", action: #selector(reloadPage), keyEquivalent: "r"); reload.target = self
         let fullscreen = view.addItem(withTitle: "切换全屏", action: #selector(toggleFullScreen), keyEquivalent: "f")
@@ -418,9 +444,18 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         }
     }
 
+    @objc private func newCourse() { dispatchWebCommand("new-course") }
+    @objc private func uploadSources() { dispatchWebCommand("upload-sources") }
+    @objc private func uploadCourseware() { dispatchWebCommand("upload-courseware") }
+    @objc private func openSettingsMaterials() { dispatchWebCommand("settings:materials") }
+    @objc private func openSettingsPractice() { dispatchWebCommand("settings:practice") }
+    @objc private func openSettingsCourses() { dispatchWebCommand("settings:courses") }
+    @objc private func openSettingsDaily() { dispatchWebCommand("settings:daily") }
     @objc private func openCommandPalette() { dispatchWebCommand("command-palette") }
     @objc private func searchChat() { dispatchWebCommand("search-chat") }
     @objc private func toggleSidebar() { dispatchWebCommand("toggle-sidebar") }
+    @objc private func toggleReader() { dispatchWebCommand("toggle-reader") }
+    @objc private func resetLayout() { dispatchWebCommand("reset-layout") }
     @objc private func openPracticeDue() { dispatchWebCommand("practice-due") }
     @objc private func openPracticeMistakes() { dispatchWebCommand("practice-mistakes") }
     @objc private func openSchedule() { dispatchWebCommand("open-schedule") }

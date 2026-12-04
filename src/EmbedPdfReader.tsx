@@ -3,7 +3,7 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState } from 're
 import type { ErrorInfo, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { PDFViewer, Panel, ToolbarItem, type Viewer, type ViewerConfig, type Layout, type CommandDefinition, type EmbedPdfViewerElement } from '@embedpdf/viewer-react'
-import { BookmarkPlus, Check, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Download, Highlighter, LoaderCircle, MessageSquareQuote, RefreshCw, Search, X } from 'lucide-react'
+import { Bookmark, BookmarkPlus, Check, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Download, Highlighter, LoaderCircle, MessageSquareQuote, RefreshCw, Search, X } from 'lucide-react'
 import { useAnimatedPresence } from './AnimatedSidebar'
 import type { PdfAnnotation } from '../shared/pdf-markup.mjs'
 import type { PdfReaderProps, PdfRegionSelection } from './PdfReader'
@@ -11,6 +11,7 @@ import type { PdfOutlineNode } from '../shared/pdf-outline.mjs'
 import { pdfAnnotationFont } from './embedPdfAnnotationMapping'
 import { useEmbedPdfAnnotations } from './useEmbedPdfAnnotations'
 import { useEmbedPdfOutline, type EmbedPdfOutlineUpdate } from './useEmbedPdfOutline'
+import { usePdfBookmarks } from './usePdfBookmarks'
 import { exportAnnotatedPdf } from './exportAnnotatedPdf'
 import { installPageFrameRetention } from './embedPdfFrameRetention'
 import { LOCALE_META, tCurrent, useI18n } from './i18n'
@@ -31,10 +32,25 @@ export type EmbedPdfReaderProps = PdfReaderProps & {
 const engine = () => localEngine({fonts:[pdfAnnotationFont],signedDocumentPolicy:'permit'})
 const viewerScope:ViewerConfig['scope'] = ['*']
 const fonts:ViewerConfig['fonts'] = [{...pdfAnnotationFont,label:'思源黑体'}]
+const icons:ViewerConfig['icons'] = {
+  bookmark:'M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z',
+}
 const plugins:ViewerConfig['plugins'] = {
   stage:{flow:'paged',spread:'none',zoom:{mode:'fit-width'},turnGestures:false,scrollChaining:false},
+  thumbnails:{layout:'vertical',sizing:'uniform',zoom:{mode:'fit-width'},padding:16,gap:{px:14}},
   actions:{javascript:{enabled:false},openSequence:'off',triggers:{document:false,page:false,annotation:false}},
-  annotation:{editable:['free-text','square','circle','line','highlight','underline'],afterCreate:{select:true,tool:'default',editText:true},tools:[{id:'free-text',defaults:{fontFamily:pdfAnnotationFont.key,fontSize:18,fontColor:'#000000'}},{id:'line',defaults:{strokeWidth:2}},{id:'square',defaults:{strokeWidth:2}},{id:'circle',defaults:{strokeWidth:2}},{id:'highlight',defaults:{color:'#e9b818',opacity:0.4}},{id:'underline',defaults:{color:'#d52d29'}}]},
+  annotation:{
+    editable:['free-text','square','circle','line','highlight','underline'],
+    afterCreate:{select:true,tool:'default',editText:true},
+    tools:[
+      {id:'free-text',defaults:{fontFamily:pdfAnnotationFont.key,fontSize:18,fontColor:'#000000',strokeWidth:0,interiorColor:null}},
+      {id:'line',enables:['annotation-draw'],clickCreate:false,ghost:false,defaults:{strokeWidth:2}},
+      {id:'square',enables:['annotation-draw'],clickCreate:false,ghost:false,defaults:{strokeWidth:2}},
+      {id:'circle',enables:['annotation-draw'],clickCreate:false,ghost:false,defaults:{strokeWidth:2}},
+      {id:'highlight',defaults:{color:'#e9b818',opacity:0.4}},
+      {id:'underline',defaults:{color:'#d52d29'}},
+    ],
+  },
 }
 const features:ViewerConfig['features'] = {
   annotations:false,'annotations.text':true,'annotations.highlight':true,'annotations.markup':true,shapes:true,snapshots:true,
@@ -47,7 +63,7 @@ const features:ViewerConfig['features'] = {
 function readerLayout(layout:Layout){
   return layout.tabs('never').removeBar(['annotate','shapes','insert','form','redact','measure','pager','outline']).addBar('main',{
     place:'bottom',
-    start:[{id:'navigation',importance:5,items:['panel:thumbnails','panel:outline']}],
+    start:[{id:'navigation',importance:5,items:['panel:thumbnails','panel:outline','panel:bookmarks']}],
     center:[{id:'study-tools',importance:3,titleKey:'study.tools',collapse:'menu',items:['tool:pointer','tool:highlight','tool:underline','tool:free-text','tool:line','tool:square','tool:circle','tool:snapshot','history:undo','history:redo']}],
     end:[{id:'zoom',importance:4,items:[{custom:'zoom',command:'menu:zoom',variants:['inline','button']}]},{id:'search',importance:3,items:['panel:search']}],
   }).addBar('outline-actions',{
@@ -57,12 +73,32 @@ function readerLayout(layout:Layout){
     place:{panel:'outline'},
     start:[{id:'filter',items:[{custom:'outline-filter',variants:['wide','narrow']}]}],
     end:[{id:'items',items:['outline:add','outline:expand-all','outline:collapse-all']}],
-  }).panel('thumbnails',{present:{compact:'overlay',medium:'overlay',expanded:'dock'}}).panel('outline',{present:{compact:'overlay',medium:'overlay',expanded:'dock'}}).add('study:quote-text',{to:'selection',group:'selection'}).add('study:quote-region',{to:'snapshot',group:'snapshot'})
+  }).addPanel('bookmarks',{
+    side:'start',
+    titleKey:'panels.bookmarks',
+    icon:'bookmark',
+    present:{compact:'overlay',medium:'overlay',expanded:'dock'},
+    width:{initial:200,min:200},
+  }).panel('thumbnails',{
+    present:{compact:'overlay',medium:'overlay',expanded:'dock'},
+    width:{initial:200,min:200},
+  }).panel('outline',{
+    present:{compact:'overlay',medium:'overlay',expanded:'dock'},
+  }).add('study:quote-text',{to:'selection',group:'selection'}).add('study:quote-region',{to:'snapshot',group:'snapshot'})
 }
 type ReaderAppState={isComposing:()=>boolean;focusQuestion:()=>void;canFocusQuestion:()=>boolean;quoteRegion:()=>void;canQuoteRegion:()=>boolean}
 const hiddenTools = ['tool:insert-text','tool:replace-text','tool:callout','tool:arrow','tool:polyline','tool:polygon','tool:cloud','tool:ink','tool:ink-highlight','tool:note','tool:link','tool:strikeout','tool:squiggly']
 const commands:ViewerConfig<ReaderAppState>['commands'] = [
   {id:'panel:outline',visible:context=>context.viewer.documents.getActive()?.status==='ready',enabled:context=>context.viewer.documents.getActive()?.status==='ready'},
+  {
+    id:'panel:bookmarks',
+    labelKey:'panels.bookmarks',
+    icon:'bookmark',
+    visible:context=>context.viewer.documents.getActive()?.status==='ready',
+    enabled:context=>context.viewer.documents.getActive()?.status==='ready',
+    active:context=>context.tryGet('shell')?.isOpen('bookmarks')??false,
+    run:context=>context.tryGet('shell')?.toggle('bookmarks'),
+  },
   ...hiddenTools.map(id=>({id,visible:()=>false,enabled:()=>false})),
   ...['highlight','underline','free-text','line','square','circle','snapshot'].map((tool):CommandDefinition<ReaderAppState>=>({
     id:'tool:'+tool,
@@ -86,8 +122,35 @@ const commands:ViewerConfig<ReaderAppState>['commands'] = [
   })),
 ]
 const strings:ViewerConfig['strings'] = {
-  en:{'study.region':'Select region','study.tools':'More annotation tools','study.quote':'Quote in chat'},
-  'zh-CN':{'study.region':'框选区域','study.tools':'更多批注工具','study.quote':'引用到对话'},
+  en:{
+    'study.region':'Select region',
+    'study.tools':'More annotation tools',
+    'study.quote':'Quote in chat',
+    'panels.outline':'Table of Contents',
+    'panels.bookmarks':'Bookmarks',
+    'outline.filter':'Filter contents',
+    'outline.loading':'Loading table of contents…',
+    'outline.failed':'Could not read table of contents.',
+    'outline.empty':'This document has no table of contents',
+    'outline.noMatches':'No matching items',
+    'outline.incomplete':'Some entries could not be read.',
+  },
+  'zh-CN':{
+    'study.region':'框选区域',
+    'study.tools':'更多批注工具',
+    'study.quote':'引用到对话',
+    'panels.outline':'目录',
+    'panels.bookmarks':'书签',
+    'outline.filter':'筛选目录',
+    'outline.loading':'正在加载目录…',
+    'outline.failed':'无法读取目录。',
+    'outline.empty':'此文档暂无目录',
+    'outline.noMatches':'没有匹配的目录',
+    'outline.incomplete':'部分目录无法读取。',
+    'commands.outline.add':'添加目录项',
+    'commands.outline.addChild':'添加子目录',
+    'commands.notAllowed.doc-outline-modify':'不允许更改目录',
+  },
 }
 
 /** A separate instance owns one course/document, including every viewer listener. */
@@ -152,6 +215,9 @@ function DocumentReader(props:EmbedPdfReaderProps){
   }),[])
   const ready=useCallback((next:Viewer)=>setViewer(next),[])
   const annotations=useEmbedPdfAnnotations({viewer,courseId,sourceId:source.id,annotationUpdates})
+  const bookmarks=usePdfBookmarks({courseId,sourceId:source.id,pageCount})
+  const currentPageNumber=Math.max(1,page||1)
+  const currentPageBookmarked=bookmarks.isBookmarked(currentPageNumber)
   const outlineSync=useEmbedPdfOutline({
     viewer,
     courseId,
@@ -291,7 +357,7 @@ function DocumentReader(props:EmbedPdfReaderProps){
     const style=document.createElement('style')
     style.dataset.studyNavigationHeader='true'
     style.textContent=[
-      '[data-epdf-panel="thumbnails"] [data-epdf-panel-header],[data-epdf-panel="outline"] [data-epdf-panel-header]{display:none}',
+      '[data-epdf-panel="thumbnails"] [data-epdf-panel-header],[data-epdf-panel="outline"] [data-epdf-panel-header],[data-epdf-panel="bookmarks"] [data-epdf-panel-header]{display:none}',
       ':host([data-study-custom-outline-panel]) [data-epdf-panel="outline"] [data-bar="outline"]{display:none}',
       '[data-epdf-panel="outline"] [data-bar="outline-actions"]{padding:8px}',
       '[data-epdf-panel="outline"] [data-bar="outline-actions"] slot[name="item:study-outline-regenerate"]{display:flex;width:100%}',
@@ -301,11 +367,24 @@ function DocumentReader(props:EmbedPdfReaderProps){
       '[data-bar="main"] [part~="toolbar-button"]:disabled,[data-bar="main"] [part~="toolbar-button"]:disabled:hover{color:#9ca3af;opacity:1;background:transparent;box-shadow:none}',
       '[data-bar="main"] [part~="toolbar-button"]:focus-visible{outline:2px solid var(--accent,#c8795c);outline-offset:2px}',
       '[data-bar="main"] [part~="toolbar-button"] svg{color:currentColor}',
+      '@keyframes study-epdf-start-in{from{opacity:0;transform:translateX(calc(-100% - 12px))}to{opacity:1;transform:translateX(0)}}',
+      '@keyframes study-epdf-start-in-rtl{from{opacity:0;transform:translateX(calc(100% + 12px))}to{opacity:1;transform:translateX(0)}}',
+      '@keyframes study-epdf-end-in{from{opacity:0;transform:translateX(calc(100% + 12px))}to{opacity:1;transform:translateX(0)}}',
+      '@keyframes study-epdf-end-in-rtl{from{opacity:0;transform:translateX(calc(-100% - 12px))}to{opacity:1;transform:translateX(0)}}',
+      '@keyframes study-epdf-switch-in{from{opacity:.35}to{opacity:1}}',
       '@keyframes study-epdf-bar-in{from{opacity:0;transform:translateY(-8px) scale(.985)}to{opacity:1;transform:none}}',
       '@keyframes study-epdf-scrim-in{from{opacity:0}to{opacity:1}}',
-      '[data-epdf-panel][data-present="bar"]{animation:study-epdf-bar-in .2s cubic-bezier(.22,.8,.25,1) both}',
-      '[data-epdf-scrim]{animation:study-epdf-scrim-in .18s ease both}',
-      '@media(prefers-reduced-motion:reduce){[data-epdf-panel][data-present="bar"],[data-epdf-scrim]{animation:none}}',
+      '[data-epdf-panel="thumbnails"],[data-epdf-panel="outline"],[data-epdf-panel="bookmarks"]{transition:none!important;translate:none!important;will-change:transform,opacity;animation:study-epdf-start-in .22s cubic-bezier(.22,.8,.25,1) backwards}',
+      ':dir(rtl) [data-epdf-panel="thumbnails"],:dir(rtl) [data-epdf-panel="outline"],:dir(rtl) [data-epdf-panel="bookmarks"]{animation-name:study-epdf-start-in-rtl}',
+      '[data-epdf-panel="search"]:not([data-present="bar"]){transition:none!important;translate:none!important;will-change:transform,opacity;animation:study-epdf-end-in .22s cubic-bezier(.22,.8,.25,1) backwards}',
+      ':dir(rtl) [data-epdf-panel="search"]:not([data-present="bar"]){animation-name:study-epdf-end-in-rtl}',
+      ':host([data-study-panel-switch="start"]) [data-epdf-panel="thumbnails"],:host([data-study-panel-switch="start"]) [data-epdf-panel="outline"],:host([data-study-panel-switch="start"]) [data-epdf-panel="bookmarks"]{animation:study-epdf-switch-in .15s ease backwards}',
+      ':host([data-study-panel-switch="end"]) [data-epdf-panel="search"]:not([data-present="bar"]){animation:study-epdf-switch-in .15s ease backwards}',
+      '[data-epdf-panel][data-study-motion-settled]{animation:none!important;will-change:auto}',
+      '[data-epdf-panel][data-present="bar"]{animation:study-epdf-bar-in .2s cubic-bezier(.22,.8,.25,1) backwards}',
+      '[data-epdf-scrim]{background:rgba(28,24,18,.14)!important;transition:none!important;animation:study-epdf-scrim-in .18s ease backwards}',
+      ':host([data-study-panel-switch="start"]) [data-epdf-scrim]{animation:none!important}',
+      '@media(prefers-reduced-motion:reduce){[data-epdf-panel],[data-epdf-scrim]{animation:none!important;transition:none!important}}',
     ].join('')
     shadow.append(style)
     const stopMotion=installPanelMotion(viewer,viewerElement.current!)
@@ -434,6 +513,17 @@ function DocumentReader(props:EmbedPdfReaderProps){
         <span className="embed-pdf-reader-page-count">/ {pageCount||'—'}</span>
         <button type="button" className="embed-pdf-reader-icon" aria-label={t('pdf.nextPage')} title={t('pdf.nextPage')} disabled={!pageCount||page>=pageCount} onClick={()=>navigate((viewer?.tryGet('stage')?.getCurrentPageIndex()??page-1)+2)}><ChevronRight size={17}/></button>
       </form>
+      <button
+        type="button"
+        className={'embed-pdf-reader-icon'+(currentPageBookmarked?' is-active':'')}
+        aria-label={currentPageBookmarked?t('pdf.bookmarkRemove'):t('pdf.bookmarkAdd')}
+        aria-pressed={currentPageBookmarked}
+        title={currentPageBookmarked?t('pdf.bookmarkRemove'):t('pdf.bookmarkAdd')}
+        disabled={!pageCount}
+        onClick={()=>bookmarks.toggleBookmark(currentPageNumber)}
+      >
+        <Bookmark size={16} fill={currentPageBookmarked?'currentColor':'none'}/>
+      </button>
       <button type="button" className={'embed-pdf-reader-icon'+(notesDrawerOpen?' is-active':'')} aria-label={t('pdf.annotationsPanel')} aria-expanded={notesDrawerOpen} title={t('pdf.annotationsPanel')} onClick={()=>setNotesDrawerOpen(v=>!v)}><Highlighter size={16}/></button>
       <div className="embed-pdf-reader-download" ref={downloadMenu} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node))setDownloadOpen(false)}}>
         <button type="button" className="embed-pdf-reader-icon" ref={downloadTrigger} aria-label={t('pdf.download')} title={exporting?t('pdf.exporting'):t('pdf.download')} aria-haspopup="menu" aria-expanded={downloadOpen} onClick={()=>setDownloadOpen(open=>!open)}>{exporting?<LoaderCircle size={17} className="embed-pdf-reader-export-spinner"/>:<Download size={17}/>}</button>
@@ -445,7 +535,7 @@ function DocumentReader(props:EmbedPdfReaderProps){
       <button type="button" className="embed-pdf-reader-icon" aria-label={t('pdf.closeReader')} title={t('pdf.closeReader')} onClick={onClose}><X size={18}/></button>
     </header>
     <div className="embed-pdf-reader-viewer">
-      <PDFViewer className="study-embed-viewer" elementRef={viewerElement} src={source.url} onReady={ready} engine={engine} scope={viewerScope} fonts={fonts} plugins={plugins} features={features} commands={commands} appState={appState} strings={strings} layout={readerLayout} locale={LOCALE_META[locale].embedPdfLocale} theme={{preference:'light',accent:'#9a634c'}} warnBeforeLeaving={false} readOnly={exporting||annotations.status==='loading'||annotations.status==='error'}>
+      <PDFViewer className="study-embed-viewer" elementRef={viewerElement} src={source.url} onReady={ready} engine={engine} scope={viewerScope} fonts={fonts} icons={icons} plugins={plugins} features={features} commands={commands} appState={appState} strings={strings} layout={readerLayout} locale={LOCALE_META[locale].embedPdfLocale} theme={{preference:'light',accent:'#9a634c'}} warnBeforeLeaving={false} readOnly={exporting||annotations.status==='loading'||annotations.status==='error'}>
         <ToolbarItem id="study-outline-regenerate">{outlineActionsBar}</ToolbarItem>
         {useSlottedOutline&&outlineSync.customItems&&<Panel id="outline">
           <SlottedOutlinePanel
@@ -458,6 +548,25 @@ function DocumentReader(props:EmbedPdfReaderProps){
             }}
           />
         </Panel>}
+        <Panel id="bookmarks">
+          <PdfBookmarksPanel
+            viewer={viewer}
+            pages={bookmarks.pages}
+            currentPage={currentPageNumber}
+            pageCount={pageCount}
+            loading={bookmarks.loading}
+            error={bookmarks.error}
+            currentPageBookmarked={currentPageBookmarked}
+            onToggleCurrentPage={()=>bookmarks.toggleBookmark(currentPageNumber)}
+            onRemove={bookmarks.removeBookmark}
+            onDismissError={bookmarks.clearError}
+            onSelect={target=>{
+              navigate(target)
+              const present=viewerElement.current?.shadowRoot?.querySelector('[data-epdf-panel="bookmarks"]')?.getAttribute('data-present')
+              if(present&&present!=='dock')viewer?.tryGet('shell')?.close('bookmarks')
+            }}
+          />
+        </Panel>
       </PDFViewer>
       {notesPresence.present&&<aside className={'embed-pdf-annotations-drawer'+(notesPresence.visible?' is-open':'')} aria-label={t('pdf.annotationsPanel')} aria-hidden={!notesDrawerOpen||undefined} inert={!notesDrawerOpen}>
         <header className="embed-pdf-annotations-head">
@@ -648,83 +757,406 @@ function SlottedOutlinePanel({items,currentPage,onSelect}:{items:PdfOutlineNode[
     </div>
   </div>
 }
-/** Animate EmbedPDF sidebars on both dock enter and dock/overlay/bar exit.
- * The SDK mounts dock panels directly at full width and removes closed panels
- * immediately; WAAPI dock enter and inert detached-DOM exits keep both smooth
- * without interfering with layout, resizing, or focus. */
+function PdfBookmarksPanel({
+  viewer,
+  pages,
+  currentPage,
+  pageCount,
+  loading,
+  error,
+  currentPageBookmarked,
+  onToggleCurrentPage,
+  onRemove,
+  onDismissError,
+  onSelect,
+}:{
+  viewer:Viewer|null
+  pages:number[]
+  currentPage:number
+  pageCount:number
+  loading:boolean
+  error:string
+  currentPageBookmarked:boolean
+  onToggleCurrentPage:()=>void
+  onRemove:(page:number)=>void
+  onDismissError:()=>void
+  onSelect:(page:number)=>void
+}){
+  const {t}=useI18n()
+  const listRef=useRef<HTMLDivElement>(null)
+  const [panelOpen,setPanelOpen]=useState(false)
+  const [renderWidth,setRenderWidth]=useState(384)
+  const [visiblePages,setVisiblePages]=useState<Record<number,boolean>>({})
+  const [pageVersions,setPageVersions]=useState<Record<number,number>>({})
+  const cardNodes=useRef(new Map<number,HTMLElement>())
+
+  useEffect(()=>{
+    if(!viewer){setPanelOpen(false);return}
+    return viewer.watch(()=>Boolean(viewer.tryGet('shell')?.isOpen('bookmarks')),setPanelOpen,{immediate:true})
+  },[viewer])
+
+  useEffect(()=>{
+    if(!viewer)return
+    let stopInvalidated=()=>{}
+    const stopWatch=viewer.watch(()=>viewer.tryGet('render'),render=>{
+      stopInvalidated();stopInvalidated=()=>{}
+      if(!render)return
+      stopInvalidated=render.onInvalidated(({pages:changed})=>{
+        const affected=new Set<number>()
+        for(const ref of changed){
+          const idx=viewer.documents.getPageIndex(ref)
+          if(idx>=0)affected.add(idx+1)
+        }
+        if(!affected.size)return
+        setPageVersions(prev=>{
+          const next={...prev}
+          for(const p of affected)next[p]=(next[p]||0)+1
+          return next
+        })
+      })
+    },{immediate:true})
+    return()=>{stopWatch();stopInvalidated()}
+  },[viewer])
+
+  useEffect(()=>{
+    if(!panelOpen)return
+    const node=listRef.current
+    if(!node)return
+    const measure=()=>{
+      const innerWidth=Math.max(120,node.clientWidth-32)
+      const dpr=Math.min(3,window.devicePixelRatio||1)
+      const bucket=Math.min(1280,Math.max(256,Math.ceil((innerWidth*dpr)/128)*128))
+      setRenderWidth(prev=>prev===bucket?prev:bucket)
+    }
+    measure()
+    const frame=requestAnimationFrame(measure)
+    const observer=new ResizeObserver(measure)
+    observer.observe(node)
+    return()=>{cancelAnimationFrame(frame);observer.disconnect()}
+  },[panelOpen])
+
+  useEffect(()=>{
+    if(!panelOpen)return
+    const rootNode=listRef.current
+    if(!rootNode)return
+    if(typeof IntersectionObserver==='undefined'){
+      const all:Record<number,boolean>={}
+      for(const p of pages)all[p]=true
+      setVisiblePages(all)
+      return
+    }
+    const observer=new IntersectionObserver(entries=>{
+      setVisiblePages(prev=>{
+        let changed=false
+        const next={...prev}
+        for(const entry of entries){
+          const num=Number((entry.target as HTMLElement).dataset.bookmarkPage)
+          if(!Number.isFinite(num))continue
+          if(entry.isIntersecting&&!next[num]){next[num]=true;changed=true}
+        }
+        return changed?next:prev
+      })
+    },{root:rootNode,rootMargin:'240px 0px'})
+    for(const el of cardNodes.current.values())observer.observe(el)
+    return()=>observer.disconnect()
+  },[panelOpen,pages])
+
+  useEffect(()=>{
+    if(!panelOpen||!currentPageBookmarked)return
+    const card=cardNodes.current.get(currentPage)
+    card?.scrollIntoView({block:'nearest'})
+  },[panelOpen,currentPage,currentPageBookmarked])
+
+  const bindCard=useCallback((pageNum:number)=>(node:HTMLElement|null)=>{
+    if(node)cardNodes.current.set(pageNum,node)
+    else cardNodes.current.delete(pageNum)
+  },[])
+
+  return <div className="embed-pdf-bookmarks-panel" aria-label={t('pdf.bookmarksPanelAria')}>
+    <div className="embed-pdf-bookmarks-bar">
+      <span className="embed-pdf-bookmarks-title">
+        <strong>{t('pdf.bookmarks')}</strong>
+        {pages.length>0&&<small>{pages.length}</small>}
+      </span>
+      <button
+        type="button"
+        className={'embed-pdf-bookmarks-toggle'+(currentPageBookmarked?' is-active':'')}
+        disabled={!pageCount}
+        onClick={onToggleCurrentPage}
+      >
+        <Bookmark size={12} fill={currentPageBookmarked?'currentColor':'none'}/>
+        <span>{currentPageBookmarked?t('pdf.bookmarkRemove'):t('pdf.bookmarkAddCurrentPage',{page:currentPage})}</span>
+      </button>
+    </div>
+    {error&&<div className="embed-pdf-bookmarks-error" role="status">
+      <span>{error}</span>
+      <button type="button" aria-label={t('app.close')} onClick={onDismissError}><X size={12}/></button>
+    </div>}
+    <div ref={listRef} className="embed-pdf-bookmarks-list" role="listbox" aria-label={t('pdf.bookmarksPanelAria')}>
+      {loading&&!pages.length?<div className="embed-pdf-bookmarks-empty"><span className="spinner"/><span>{t('app.loading')}</span></div>
+      :!pages.length?<div className="embed-pdf-bookmarks-empty">
+        <Bookmark size={22} className="embed-pdf-bookmarks-empty-icon"/>
+        <strong>{t('pdf.bookmarksEmpty')}</strong>
+        <p>{t('pdf.bookmarksEmptyHint')}</p>
+        {pageCount>0&&<button type="button" className="embed-pdf-bookmarks-empty-btn" onClick={onToggleCurrentPage}>
+          <Bookmark size={13}/>
+          <span>{t('pdf.bookmarkAddCurrentPage',{page:currentPage})}</span>
+        </button>}
+      </div>
+      :pages.map((pageNum,idx)=><BookmarkThumbnailCard
+        key={pageNum}
+        cardRef={bindCard(pageNum)}
+        viewer={viewer}
+        pageNumber={pageNum}
+        current={pageNum===currentPage}
+        active={panelOpen&&(Boolean(visiblePages[pageNum])||idx<6)}
+        renderWidth={renderWidth}
+        version={pageVersions[pageNum]||0}
+        onSelect={onSelect}
+        onRemove={onRemove}
+      />)}
+    </div>
+  </div>
+}
+
+function BookmarkThumbnailCard({
+  cardRef,
+  viewer,
+  pageNumber,
+  current,
+  active,
+  renderWidth,
+  version,
+  onSelect,
+  onRemove,
+}:{
+  cardRef:(node:HTMLElement|null)=>void
+  viewer:Viewer|null
+  pageNumber:number
+  current:boolean
+  active:boolean
+  renderWidth:number
+  version:number
+  onSelect:(page:number)=>void
+  onRemove:(page:number)=>void
+}){
+  const {t}=useI18n()
+  const [imageUrl,setImageUrl]=useState<string|null>(null)
+  const [failed,setFailed]=useState(false)
+  const revokeRef=useRef<(()=>void)|null>(null)
+  const lastRenderedRef=useRef<{width:number;version:number}|null>(null)
+
+  const aspectRatio=useMemo(()=>{
+    const info=viewer?.documents.getPage(pageNumber-1)
+    if(!info?.size?.width||!info?.size?.height)return 3/4
+    const turned=((info.rotation||0)%180)!==0
+    const w=turned?info.size.height:info.size.width
+    const h=turned?info.size.width:info.size.height
+    return h>0?w/h:3/4
+  },[viewer,pageNumber])
+
+  useEffect(()=>{
+    return()=>{
+      const prev=revokeRef.current
+      revokeRef.current=null
+      if(prev)window.setTimeout(prev,350)
+    }
+  },[])
+
+  useEffect(()=>{
+    if(!viewer||!active)return
+    if(lastRenderedRef.current&&lastRenderedRef.current.width>=renderWidth&&lastRenderedRef.current.version===version)return
+    const render=viewer.tryGet('render')
+    if(!render)return
+    let alive=true
+    const controller=new AbortController()
+    const run=async()=>{
+      try{
+        const pageIndex=pageNumber-1
+        const image=render.canRender()
+          ?await render.renderPage(pageIndex,{width:renderWidth,includeAnnotations:true,signal:controller.signal})
+          :await render.renderThumbnail(pageIndex,{includeAnnotations:true,signal:controller.signal})
+        if(!alive||controller.signal.aborted)return
+        const handle=await image.objectUrl().abortWith(controller.signal)
+        if(!alive||controller.signal.aborted){handle.revoke();return}
+        const prevRevoke=revokeRef.current
+        revokeRef.current=handle.revoke
+        lastRenderedRef.current={width:renderWidth,version}
+        setFailed(false)
+        setImageUrl(handle.url)
+        if(prevRevoke)window.setTimeout(prevRevoke,350)
+      }catch(err:any){
+        if(!alive||controller.signal.aborted||err?.name==='AbortError')return
+        if(!revokeRef.current)setFailed(true)
+      }
+    }
+    void run()
+    return()=>{alive=false;controller.abort()}
+  },[viewer,pageNumber,active,renderWidth,version])
+
+  return <div ref={cardRef} className={'embed-pdf-bookmark-card'+(current?' is-current':'')} data-bookmark-page={pageNumber}>
+    <button
+      type="button"
+      role="option"
+      aria-selected={current}
+      aria-current={current?'page':undefined}
+      aria-label={t('pdf.goToPage',{page:pageNumber})}
+      className="embed-pdf-bookmark-btn"
+      onClick={()=>onSelect(pageNumber)}
+    >
+      <span className="embed-pdf-bookmark-frame" style={{aspectRatio:String(aspectRatio)}}>
+        {imageUrl?<img src={imageUrl} alt="" draggable={false}/>
+        :failed?<span className="embed-pdf-bookmark-fallback">{pageNumber}</span>
+        :<span className="embed-pdf-bookmark-loading" aria-hidden="true"><span className="spinner"/></span>}
+      </span>
+      <span className="embed-pdf-bookmark-page">{pageNumber}</span>
+    </button>
+    <button
+      type="button"
+      className="embed-pdf-bookmark-remove"
+      aria-label={t('pdf.bookmarkRemovePage',{page:pageNumber})}
+      title={t('pdf.bookmarkRemovePage',{page:pageNumber})}
+      onClick={event=>{event.stopPropagation();onRemove(pageNumber)}}
+    >
+      <X size={12}/>
+    </button>
+  </div>
+}
+
+/** Animate EmbedPDF sidebars smoothly on both enter and exit (dock, overlay, and bar)
+ * with matching timing/easing to the right-side annotations drawer, preserving
+ * both Shadow DOM thumbnails and Light DOM slotted panel content during exit. */
 function installPanelMotion(viewer:Viewer,element:EmbedPdfViewerElement){
   const shadow=element.shadowRoot
   if(!shadow)return()=>{}
-  const startPanels=new Set(['thumbnails','outline'])
+  const startPanels=new Set(['thumbnails','outline','bookmarks'])
   const endPanels=new Set(['search'])
   const animatedPanels=new Set([...startPanels,...endPanels])
   const sideOf=(id:string):'start'|'end'=>endPanels.has(id)?'end':'start'
   const sameSideSet=(side:'start'|'end')=>side==='end'?endPanels:startPanels
   const reduced=window.matchMedia('(prefers-reduced-motion: reduce)')
-  type Exit={id:string;side:'start'|'end';present:string;panel:HTMLElement;parent:HTMLElement;left:number;top:number;width:number;height:number}
+  type SlotClone={node:HTMLElement;left:number;top:number;width:number;height:number}
+  type Exit={
+    id:string
+    side:'start'|'end'
+    present:string
+    panel:HTMLElement
+    scrim:HTMLElement|null
+    parent:HTMLElement
+    left:number
+    top:number
+    width:number
+    height:number
+    hostLeft:number
+    hostTop:number
+    hostWidth:number
+    hostHeight:number
+    slotClones:SlotClone[]
+  }
+  type GhostEntry={side:'start'|'end';elements:HTMLElement[];animations:Animation[];timer:number}
   const pending=new Map<HTMLElement,Exit>()
-  const ghosts=new Map<HTMLElement,{side:'start'|'end';animation:Animation;timer:number}>()
-  const enterAnims=new Map<HTMLElement,{animation:Animation;cleanup:()=>void}>()
-  const seenPanels=new WeakSet<HTMLElement>()
+  const ghosts=new Set<GhostEntry>()
   const recentCloseBySide=new Map<'start'|'end',number>()
+  const switchTimers=new Map<'start'|'end',number>()
   let live=true,stopShell=()=>{}
-  const removeGhost=(ghost:HTMLElement)=>{const entry=ghosts.get(ghost);ghosts.delete(ghost);if(entry){clearTimeout(entry.timer);entry.animation.cancel()}ghost.remove()}
-  const clearSideGhosts=(side:'start'|'end')=>{for(const [ghost,entry] of [...ghosts.entries()])if(entry.side===side)removeGhost(ghost)}
-  const stopEnter=(panel:HTMLElement)=>{const entry=enterAnims.get(panel);if(!entry)return;enterAnims.delete(panel);entry.animation.cancel();entry.cleanup()}
-  const clearAll=()=>{pending.clear();for(const ghost of [...ghosts.keys()])removeGhost(ghost);for(const panel of [...enterAnims.keys()])stopEnter(panel)}
 
-  const animateDockEnter=(panel:HTMLElement)=>{
-    if(!live||reduced.matches||seenPanels.has(panel))return
-    const id=panel.getAttribute('data-epdf-panel')||''
-    if(!animatedPanels.has(id)||panel.getAttribute('data-present')!=='dock'||typeof panel.animate!=='function')return
-    seenPanels.add(panel)
-    const side=sideOf(id)
-    const switchedSameSide=performance.now()-(recentCloseBySide.get(side)??-1000)<100
-    if(switchedSameSide){
-      const anim=panel.animate([{opacity:0.4},{opacity:1}],{duration:140,easing:'ease'})
-      const cleanup=()=>{}
-      enterAnims.set(panel,{animation:anim,cleanup})
-      void anim.finished.finally(()=>{if(enterAnims.get(panel)?.animation===anim)enterAnims.delete(panel)})
+  const removeGhost=(entry:GhostEntry)=>{
+    if(!ghosts.delete(entry))return
+    clearTimeout(entry.timer)
+    for(const anim of entry.animations)anim.cancel()
+    for(const el of entry.elements)el.remove()
+  }
+  const clearSideGhosts=(side:'start'|'end')=>{
+    for(const entry of [...ghosts])if(entry.side===side)removeGhost(entry)
+  }
+  const clearSwitchFlag=(side?: 'start'|'end')=>{
+    if(side){
+      const timer=switchTimers.get(side)
+      if(timer){clearTimeout(timer);switchTimers.delete(side)}
+      if(element.getAttribute('data-study-panel-switch')===side)element.removeAttribute('data-study-panel-switch')
       return
     }
-    const targetWidth=Math.round(panel.getBoundingClientRect().width)
-    if(!targetWidth)return
-    const prevOverflow=panel.style.overflow
-    panel.style.overflow='hidden'
-    const lockedChildren:Array<{el:HTMLElement;prevMinWidth:string}>=[]
-    for(const child of Array.from(panel.children)){
-      if(!(child instanceof HTMLElement)||child.hasAttribute('data-epdf-panel-edge'))continue
-      lockedChildren.push({el:child,prevMinWidth:child.style.minWidth})
-      child.style.minWidth=`${targetWidth}px`
-    }
-    const cleanup=()=>{
-      panel.style.overflow=prevOverflow
-      for(const item of lockedChildren)item.el.style.minWidth=item.prevMinWidth
-    }
-    const anim=panel.animate([{width:'0px',opacity:0},{width:`${targetWidth}px`,opacity:1}],{duration:220,easing:'cubic-bezier(.22,.8,.25,1)'})
-    enterAnims.set(panel,{animation:anim,cleanup})
-    void anim.finished.finally(()=>{if(enterAnims.get(panel)?.animation===anim){enterAnims.delete(panel);cleanup()}})
+    for(const timer of switchTimers.values())clearTimeout(timer)
+    switchTimers.clear()
+    element.removeAttribute('data-study-panel-switch')
+  }
+  const markSwitch=(side:'start'|'end')=>{
+    clearSwitchFlag(side)
+    element.setAttribute('data-study-panel-switch',side)
+    const timer=window.setTimeout(()=>clearSwitchFlag(side),200)
+    switchTimers.set(side,timer)
+  }
+  const clearAll=()=>{
+    pending.clear()
+    for(const entry of [...ghosts])removeGhost(entry)
+    clearSwitchFlag()
   }
 
-  const scanNewPanels=()=>{
-    if(!live||reduced.matches)return
-    for(const panel of shadow.querySelectorAll<HTMLElement>('[data-epdf-panel][data-present="dock"]')){
-      if(!seenPanels.has(panel))animateDockEnter(panel)
+  const unwrapBoxElements=(elements:Element[]):HTMLElement[]=>{
+    const out:HTMLElement[]=[]
+    for(const el of elements){
+      if(!(el instanceof HTMLElement))continue
+      if(getComputedStyle(el).display==='contents'){
+        out.push(...unwrapBoxElements(Array.from(el.children)))
+      }else{
+        out.push(el)
+      }
     }
+    return out
+  }
+
+  const cloneWithScroll=(source:HTMLElement):HTMLElement=>{
+    const clone=source.cloneNode(true) as HTMLElement
+    clone.removeAttribute('id')
+    clone.inert=true
+    clone.setAttribute('aria-hidden','true')
+    const sourceAll=[source,...Array.from(source.querySelectorAll<HTMLElement>('*'))]
+    const cloneAll=[clone,...Array.from(clone.querySelectorAll<HTMLElement>('*'))]
+    for(let i=0;i<sourceAll.length&&i<cloneAll.length;i++){
+      if(sourceAll[i].scrollTop)cloneAll[i].scrollTop=sourceAll[i].scrollTop
+      if(sourceAll[i].scrollLeft)cloneAll[i].scrollLeft=sourceAll[i].scrollLeft
+    }
+    return clone
+  }
+
+  const captureSlotClones=(panel:HTMLElement,panelRect:DOMRect):SlotClone[]=>{
+    const clones:SlotClone[]=[]
+    for(const slot of panel.querySelectorAll<HTMLSlotElement>('slot')){
+      const boxes=unwrapBoxElements(slot.assignedElements({flatten:true}))
+      for(const box of boxes){
+        const r=box.getBoundingClientRect()
+        if(!r.width||!r.height)continue
+        const node=cloneWithScroll(box)
+        node.style.background='transparent'
+        clones.push({node,left:r.left-panelRect.left,top:r.top-panelRect.top,width:r.width,height:r.height})
+      }
+    }
+    return clones
   }
 
   // Mark any already-mounted panels on initialization so they don't animate retroactively.
-  for(const panel of shadow.querySelectorAll<HTMLElement>('[data-epdf-panel]'))seenPanels.add(panel)
+  for(const panel of shadow.querySelectorAll<HTMLElement>('[data-epdf-panel]'))panel.setAttribute('data-study-motion-settled','')
 
   const finishRemoved=()=>{
     for(const [panel,exit] of pending){
       if(panel.isConnected)continue
       pending.delete(panel)
       if(!live||reduced.matches||!exit.parent.isConnected)continue
+      const elements:HTMLElement[]=[]
+      const animations:Animation[]=[]
+      if(exit.scrim&&!exit.scrim.isConnected){
+        const scrim=exit.scrim
+        scrim.removeAttribute('data-epdf-scrim')
+        scrim.inert=true;scrim.setAttribute('aria-hidden','true')
+        Object.assign(scrim.style,{pointerEvents:'none',animation:'none',transition:'none',willChange:'opacity'})
+        exit.parent.append(scrim)
+        elements.push(scrim)
+        animations.push(scrim.animate([{opacity:1},{opacity:0}],{duration:180,easing:'ease',fill:'both'}))
+      }
       const ghost=document.createElement('div')
       ghost.dataset.studyNavigationExit=exit.id
       ghost.inert=true;ghost.setAttribute('aria-hidden','true')
-      Object.assign(ghost.style,{position:'absolute',left:exit.left+'px',top:exit.top+'px',width:exit.width+'px',height:exit.height+'px',overflow:'hidden',pointerEvents:'none',userSelect:'none',zIndex:'41'})
+      Object.assign(ghost.style,{position:'absolute',left:exit.left+'px',top:exit.top+'px',width:exit.width+'px',height:exit.height+'px',overflow:'hidden',pointerEvents:'none',userSelect:'none',zIndex:'41',willChange:'transform, opacity'})
       // Reusing the detached DOM retains already-decoded thumbnail pixels, with
       // none of the SDK's render subscriptions, handlers or focusable hitboxes.
       panel.removeAttribute('data-epdf-panel');panel.removeAttribute('id');panel.removeAttribute('role')
@@ -733,26 +1165,55 @@ function installPanelMotion(viewer:Viewer,element:EmbedPdfViewerElement){
       for(const slot of panel.querySelectorAll('slot'))slot.remove()
       Object.assign(panel.style,{position:'absolute',inset:'0',width:'100%',height:'100%',minWidth:'0',maxWidth:'none',margin:'0',transform:'none',translate:'none',transition:'none',animation:'none',pointerEvents:'none'})
       ghost.append(panel);exit.parent.append(ghost)
-      let animation:Animation
-      if(exit.present==='bar'){
-        animation=ghost.animate([{transform:'translateY(0) scale(1)',opacity:1},{transform:'translateY(-8px) scale(.985)',opacity:0}],{duration:180,easing:'cubic-bezier(.22,.8,.25,1)',fill:'both'})
-      }else{
-        const rtl=getComputedStyle(exit.parent).direction==='rtl'
-        const direction=(exit.side==='end')!==rtl?'100%':'-100%'
-        animation=ghost.animate([{transform:'translateX(0)',opacity:1},{transform:`translateX(${direction})`,opacity:0}],{duration:200,easing:'cubic-bezier(.22,.8,.25,1)',fill:'both'})
+      elements.push(ghost)
+
+      const rtl=getComputedStyle(exit.parent).direction==='rtl'
+      const direction=(exit.side==='end')!==rtl?'calc(100% + 12px)':'calc(-100% - 12px)'
+      const keyframes=exit.present==='bar'
+        ?[{transform:'translateY(0) scale(1)',opacity:1},{transform:'translateY(-8px) scale(.985)',opacity:0}]
+        :[{transform:'translateX(0)',opacity:1},{transform:`translateX(${direction})`,opacity:0}]
+      const timing:KeyframeAnimationOptions={duration:exit.present==='bar'?180:220,easing:'cubic-bezier(.22,.8,.25,1)',fill:'both'}
+      const primaryAnim=ghost.animate(keyframes,timing)
+      animations.push(primaryAnim)
+
+      const lightHost=element.parentElement
+      if(exit.slotClones.length>0&&lightHost&&lightHost.isConnected){
+        const slotGhost=document.createElement('div')
+        slotGhost.dataset.studyNavigationSlotExit=exit.id
+        slotGhost.inert=true;slotGhost.setAttribute('aria-hidden','true')
+        Object.assign(slotGhost.style,{position:'absolute',left:exit.hostLeft+'px',top:exit.hostTop+'px',width:exit.hostWidth+'px',height:exit.hostHeight+'px',overflow:'hidden',pointerEvents:'none',userSelect:'none',zIndex:'34',willChange:'transform, opacity'})
+        for(const item of exit.slotClones){
+          Object.assign(item.node.style,{position:'absolute',left:item.left+'px',top:item.top+'px',width:item.width+'px',height:item.height+'px',margin:'0',pointerEvents:'none'})
+          slotGhost.append(item.node)
+        }
+        lightHost.append(slotGhost)
+        elements.push(slotGhost)
+        animations.push(slotGhost.animate(keyframes,timing))
       }
-      const timer=window.setTimeout(()=>removeGhost(ghost),240)
-      ghosts.set(ghost,{side:exit.side,animation,timer})
-      void animation.finished.then(()=>removeGhost(ghost),()=>removeGhost(ghost))
+
+      const entry:GhostEntry={side:exit.side,elements,animations,timer:0}
+      entry.timer=window.setTimeout(()=>removeGhost(entry),280)
+      ghosts.add(entry)
+      void primaryAnim.finished.then(()=>removeGhost(entry),()=>removeGhost(entry))
     }
-    scanNewPanels()
+  }
+
+  const onAnimationEnd=(event:Event)=>{
+    const animEvent=event as AnimationEvent
+    const target=event.target as HTMLElement|null
+    if(target?.hasAttribute?.('data-epdf-panel')&&animEvent.animationName?.startsWith('study-epdf-')){
+      target.setAttribute('data-study-motion-settled','')
+    }
   }
   const onPointerDown=(event:Event)=>{
     const target=event.target as HTMLElement|null
-    if(target?.closest?.('[data-epdf-panel-edge]')){
-      for(const panel of [...enterAnims.keys()])stopEnter(panel)
+    const edge=target?.closest?.('[data-epdf-panel-edge]')
+    if(edge){
+      const panel=edge.closest<HTMLElement>('[data-epdf-panel]')
+      panel?.setAttribute('data-study-motion-settled','')
     }
   }
+  shadow.addEventListener('animationend',onAnimationEnd,true)
   shadow.addEventListener('pointerdown',onPointerDown,true)
   const observer=new MutationObserver(finishRemoved)
   observer.observe(shadow,{childList:true,subtree:true})
@@ -764,31 +1225,68 @@ function installPanelMotion(viewer:Viewer,element:EmbedPdfViewerElement){
       const side=sideOf(id)
       recentCloseBySide.set(side,performance.now())
       clearSideGhosts(side)
-      // A switch on the same side should immediately show the new panel, without an old overlay.
+      // A switch on the same side should crossfade cleanly without an exit overlay.
       if(reduced.matches||[...sameSideSet(side)].some(other=>other!==id&&shell.isOpen(other)))return
       const panel=shadow.querySelector<HTMLElement>(`[data-epdf-panel="${id}"]`),parent=panel?.parentElement
       if(!panel||!parent||typeof panel.animate!=='function')return
-      stopEnter(panel)
       const rect=panel.getBoundingClientRect(),base=parent.getBoundingClientRect()
       if(!rect.width||!rect.height)return
-      if(panel.contains(shadow.activeElement)){
+      const activeLight=document.activeElement
+      const focusInsideSlotted=Boolean(activeLight&&Array.from(panel.querySelectorAll<HTMLSlotElement>('slot')).some(slot=>slot.assignedElements({flatten:true}).some(node=>node===activeLight||node.contains(activeLight))))
+      if(panel.contains(shadow.activeElement)||focusInsideSlotted){
         const label=viewer.commands.resolveCommand('panel:'+id)?.label
         Array.from(shadow.querySelectorAll<HTMLButtonElement>('[part~="toolbar-main"] button')).find(button=>button.getAttribute('aria-label')===label)?.focus()
       }
+      const present=panel.getAttribute('data-present')||'dock'
+      const prevSibling=panel.previousElementSibling
+      const scrim=present==='overlay'&&prevSibling instanceof HTMLElement&&prevSibling.hasAttribute('data-epdf-scrim')?prevSibling:null
       const scaleX=parent.offsetWidth?base.width/parent.offsetWidth:1,scaleY=parent.offsetHeight?base.height/parent.offsetHeight:1
-      pending.set(panel,{id,side,present:panel.getAttribute('data-present')||'dock',panel,parent,left:(rect.left-base.left)/scaleX+parent.scrollLeft,top:(rect.top-base.top)/scaleY+parent.scrollTop,width:rect.width/scaleX,height:rect.height/scaleY})
+      const lightHost=element.parentElement
+      const lightBase=lightHost?.getBoundingClientRect()
+      const slotClones=captureSlotClones(panel,rect)
+      pending.set(panel,{
+        id,
+        side,
+        present,
+        panel,
+        scrim,
+        parent,
+        left:(rect.left-base.left)/scaleX+parent.scrollLeft,
+        top:(rect.top-base.top)/scaleY+parent.scrollTop,
+        width:rect.width/scaleX,
+        height:rect.height/scaleY,
+        hostLeft:lightBase?rect.left-lightBase.left:0,
+        hostTop:lightBase?rect.top-lightBase.top:0,
+        hostWidth:rect.width,
+        hostHeight:rect.height,
+        slotClones,
+      })
       queueMicrotask(finishRemoved)
     })
     const opened=shell.onSurfaceOpened(({id})=>{
-      if(animatedPanels.has(id))clearSideGhosts(sideOf(id))
-      queueMicrotask(scanNewPanels)
+      if(!animatedPanels.has(id))return
+      const side=sideOf(id)
+      clearSideGhosts(side)
+      const switching=[...sameSideSet(side)].some(other=>other!==id&&shell.isOpen(other))||(performance.now()-(recentCloseBySide.get(side)??-1000)<120)
+      if(switching)markSwitch(side)
+      else clearSwitchFlag(side)
     })
     stopShell=()=>{closed();opened()}
   },{immediate:true})
   const resize=new ResizeObserver(clearAll)
   resize.observe(element)
   reduced.addEventListener('change',clearAll)
-  return()=>{live=false;shadow.removeEventListener('pointerdown',onPointerDown,true);stopWatch();stopShell();observer.disconnect();resize.disconnect();reduced.removeEventListener('change',clearAll);clearAll()}
+  return()=>{
+    live=false
+    shadow.removeEventListener('animationend',onAnimationEnd,true)
+    shadow.removeEventListener('pointerdown',onPointerDown,true)
+    stopWatch()
+    stopShell()
+    observer.disconnect()
+    resize.disconnect()
+    reduced.removeEventListener('change',clearAll)
+    clearAll()
+  }
 }
 
 class ReaderBoundary extends Component<{children:ReactNode;onError?: (message:string)=>void;onFallback?:()=>void},{failed:boolean}>{

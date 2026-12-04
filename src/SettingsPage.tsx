@@ -53,6 +53,7 @@ export function SettingsPage({
 }:Props){
  const {t,collator,courseDisplayName}=useI18n()
  const [section,setSection]=useState<SettingsSection>(initialSection)
+ useEffect(()=>{setSection(initialSection)},[initialSection])
  const [selectedCourseId,setSelectedCourseId]=useState<string>(activeCourseId)
  const [info,setInfo]=useState<SettingsInfo|null>(null)
  const dialog=useRef<HTMLDivElement>(null),closeRef=useRef(onClose)

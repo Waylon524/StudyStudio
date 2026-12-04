@@ -501,11 +501,11 @@ export class PdfOutlines {
   }
 }
 
-/** Background PDF bookmark generator (ephemeral model task, independent of chat threads). */
+/** Background PDF outline generator (ephemeral model task, independent of chat threads). */
 export class PdfOutlineGenerator {
   constructor({ store, pdfOutlines, generate, renderPage = pdfPage, write = (_course, fn) => fn(), onUpdate = () => {} }) {
     if (!store || !pdfOutlines || typeof generate !== 'function') {
-      throw Error('缺少 PDF 书签生成服务。');
+      throw Error('缺少 PDF 目录生成服务。');
     }
     this.store = store;
     this.pdfOutlines = pdfOutlines;
@@ -608,8 +608,8 @@ export class PdfOutlineGenerator {
           if (context.textPageCount === 0 && images.length === 0 && context.originalItems.length === 0) {
             throw Error(
               isEn
-                ? 'Could not extract text or page images from this PDF to generate bookmarks.'
-                : '无法从这份 PDF 提取文字或页面图像，暂时无法生成书签。'
+                ? 'Could not extract text or page images from this PDF to generate a table of contents.'
+                : '无法从这份 PDF 提取文字或页面图像，暂时无法生成目录。'
             );
           }
 
@@ -672,8 +672,8 @@ export class PdfOutlineGenerator {
           if (!checked.items.length) {
             throw Error(
               isEn
-                ? 'Could not identify a valid bookmark structure for this PDF. Please try again.'
-                : '未能从这份 PDF 中识别出有效的书签结构，请稍后重试。'
+                ? 'Could not identify a valid table of contents structure for this PDF. Please try again.'
+                : '未能从这份 PDF 中识别出有效的目录结构，请稍后重试。'
             );
           }
 
@@ -708,8 +708,8 @@ export class PdfOutlineGenerator {
           error?.message && typeof error.message === 'string'
             ? error.message
             : isEn
-              ? 'Failed to regenerate bookmarks. Please try again.'
-              : '书签生成失败，请稍后重试。';
+              ? 'Failed to regenerate table of contents. Please try again.'
+              : '目录生成失败，请稍后重试。';
         const failedState = {
           status: 'failed',
           requestId,
