@@ -79,6 +79,18 @@ jobs:
       - name: Type-check and build web frontend
         run: npm run build
 
+      - name: Install Poppler for PDF verification checks
+        shell: bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          set -euo pipefail
+          brew install poppler
+          POPPLER_BIN="$(brew --prefix poppler)/bin"
+          echo "STUDY_POPPLER_DIR=$POPPLER_BIN" >> "$GITHUB_ENV"
+          "$POPPLER_BIN/pdfinfo" -v
+
       - name: Run offline verification checks
         shell: bash
         run: |
