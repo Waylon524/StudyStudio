@@ -27,6 +27,8 @@ type Props={
  presetConfigs:ThinkingPresetConfigs
  onSavePresetConfigs:(next:ThinkingPresetOverride)=>Promise<void>
  onResetPresetConfigs:()=>Promise<void>
+ fastMode:boolean
+ onToggleFastMode:(next:boolean)=>Promise<void>
  catalogModels:CatalogModel[]
  onRefreshModels:()=>Promise<void>
  status:{connected:boolean;authenticated:boolean}|null
@@ -48,6 +50,7 @@ type Props={
 export function SettingsPage({
  courses,activeCourseId,currentSourceId,conversationBusy,loading=false,loadError='',
  initialSection='materials',preset,onPresetChange,presetConfigs,onSavePresetConfigs,onResetPresetConfigs,
+ fastMode,onToggleFastMode,
  catalogModels,onRefreshModels,status,leftOpen,onToggleLeftOpen,onResetLayout,
  onCreate,onArchive,onOpen,onClose,onChanged,onOpenSource,onOpenConversation,onSourcesDeleted,onSourceRenamed,revision
 }:Props){
@@ -243,6 +246,8 @@ export function SettingsPage({
       presetConfigs={presetConfigs}
       onSavePresetConfigs={onSavePresetConfigs}
       onResetPresetConfigs={onResetPresetConfigs}
+      fastMode={fastMode}
+      onToggleFastMode={onToggleFastMode}
       catalogModels={catalogModels}
       onRefreshModels={onRefreshModels}
       status={status}

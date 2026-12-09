@@ -2,6 +2,7 @@ export const MODEL_ID='gpt-6.1-terra';
 export const DEEP_MODEL_ID='gpt-6.2-astra';
 export const PRESET_STORAGE_KEY='study-studio:thinking-preset';
 export const PRESET_CONFIGS_STORAGE_KEY='study-studio:thinking-preset-configs';
+export const FAST_MODE_STORAGE_KEY='study-studio:fast-mode';
 export const LEGACY_EFFORT_STORAGE_KEY='study-studio:reasoning-effort';
 export const THINKING_PRESETS=Object.freeze(['fast','default','deep']);
 
@@ -20,6 +21,10 @@ export function isValidModelId(value){
 
 export function isValidEffort(value){
   return value===null||value===''||(typeof value==='string'&&EFFORT_PATTERN.test(value.trim()));
+}
+
+export function normalizeFastMode(value){
+  return value===true;
 }
 
 export function normalizePresetConfigs(raw){

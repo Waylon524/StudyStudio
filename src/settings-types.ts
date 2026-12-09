@@ -6,6 +6,12 @@ export type CatalogEffort={
  description?:string
 }
 
+export type CatalogServiceTier={
+ id:string
+ name:string
+ description?:string
+}
+
 export type CatalogModel={
  id:string
  model:string
@@ -14,6 +20,10 @@ export type CatalogModel={
  isDefault?:boolean
  supportedReasoningEfforts:CatalogEffort[]
  defaultReasoningEffort:string|null
+ serviceTiers?:CatalogServiceTier[]
+ defaultServiceTier?:string|null
+ supportsFastMode?:boolean
+ fastServiceTier?:CatalogServiceTier|null
 }
 
 export type CourseStats={
@@ -64,6 +74,7 @@ export type SettingsInfo={
  maxMaterialLabel:string
  presets?:ThinkingPresetConfigs
  defaultPresets?:ThinkingPresetConfigs
+ fastMode?:boolean
  locale?:Locale|null
 }
 

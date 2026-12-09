@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import {MODEL_ID,DEEP_MODEL_ID,checkedModel,checkedEffort,checkedTurn,selectModel,selectModels,validatePresetConfigs} from '../server/model-policy.mjs';
-import {THINKING_PRESETS,DEFAULT_PRESET_CONFIGS,thinkingPreset,normalizePresetConfigs,restoreThinkingPreset,effortLabel} from '../shared/model-presets.mjs';
+import {MODEL_ID,DEEP_MODEL_ID,checkedModel,checkedEffort,checkedTurn,selectModel,selectModels,validatePresetConfigs,resolveServiceTier} from '../server/model-policy.mjs';
+import {THINKING_PRESETS,DEFAULT_PRESET_CONFIGS,thinkingPreset,normalizePresetConfigs,normalizeFastMode,restoreThinkingPreset,effortLabel} from '../shared/model-presets.mjs';
 import {CodexBridge} from '../server/codex.mjs';
 
-const terra={id:MODEL_ID,model:MODEL_ID,displayName:'GPT-6.1 Terra',supportedReasoningEfforts:['low','medium','high','xhigh'].map(reasoningEffort=>({reasoningEffort})),defaultReasoningEffort:'medium'};
-const deep={id:DEEP_MODEL_ID,model:DEEP_MODEL_ID,displayName:'GPT-6.2 Astra',supportedReasoningEfforts:[{reasoningEffort:'high'}]};
-const sol={id:'gpt-6.1-sol',model:'gpt-6.1-sol',displayName:'GPT-6.1 Sol',supportedReasoningEfforts:['minimal','low','medium','high'].map(reasoningEffort=>({reasoningEffort}))};
+const terra={id:MODEL_ID,model:MODEL_ID,displayName:'GPT-6.1 Terra',supportedReasoningEfforts:['low','medium','high','xhigh'].map(reasoningEffort=>({reasoningEffort})),defaultReasoningEffort:'medium',serviceTiers:[{id:'priority',name:'Fast',description:'1.5x speed'}],defaultServiceTier:null};
+const deep={id:DEEP_MODEL_ID,model:DEEP_MODEL_ID,displayName:'GPT-6.2 Astra',supportedReasoningEfforts:[{reasoningEffort:'high'}],serviceTiers:[{id:'priority',name:'Fast',description:'2x speed, increased usage'}]};
+const sol={id:'gpt-6.1-sol',model:'gpt-6.1-sol',displayName:'GPT-6.1 Sol',supportedReasoningEfforts:['minimal','low','medium','high'].map(reasoningEffort=>({reasoningEffort})),additionalSpeedTiers:['fast']};
 const nonReasoning={id:'gpt-plain',model:'gpt-plain',displayName:'GPT Plain',supportedReasoningEfforts:[]};
 
 assert.equal(DEEP_MODEL_ID,'gpt-6.2-astra');
@@ -99,7 +99,23 @@ const bridge=new Stub();
 for(const [model,effort] of [[MODEL_ID,'xhigh'],['gpt-6.1-sol','minimal'],[DEEP_MODEL_ID,'high']]){
   bridge.calls=[];await bridge.turn('lesson','说明',model,effort);assert.deepEqual(bridge.calls.map(value=>value.method),['turn/start']);assert.equal(bridge.calls[0].params.model,model);assert.equal(bridge.calls[0].params.effort,effort);
 }
-bridge.calls=[];await bridge.turn('lesson','说明','gpt-plain',null);assert.equal(bridge.calls[0].params.model,'gpt-plain');assert.equal('effort' in bridge.calls[0].params,false,'non-reasoning model omits effort param');
+bridge.calls=[];await bridge.turn('lesson','说明','gpt-plain',null);assert.equal(bridge.calls[0].params.model,'gpt-plain');assert.equal('effort' in bridge.calls[0].params,false,'non-reasoning model omits effort param');assert.equal('serviceTier' in bridge.calls[0].params,false,'omitted fastMode omits serviceTier');
+
+// Fast Mode serviceTier mapping & explicit reset to default
+assert.equal(normalizeFastMode(true),true);
+assert.equal(normalizeFastMode(false),false);
+assert.equal(normalizeFastMode('true'),false);
+const normTerra=allSelected.find(m=>m.model===MODEL_ID);
+assert.equal(normTerra.supportsFastMode,true);
+assert.equal(normTerra.fastServiceTier.id,'priority');
+assert.equal(normTerra.fastServiceTier.description,'1.5x speed');
+assert.equal(allSelected.find(m=>m.model==='gpt-6.1-sol').supportsFastMode,true,'legacy additionalSpeedTiers maps to fast support');
+assert.equal(allSelected.find(m=>m.model==='gpt-plain').supportsFastMode,false);
+assert.equal(resolveServiceTier(normTerra,true),'priority');
+assert.equal(resolveServiceTier(normTerra,false),'default');
+assert.equal(resolveServiceTier(normTerra,undefined),undefined);
+bridge.calls=[];await bridge.turn('lesson','加速',MODEL_ID,'high',{fastMode:true});assert.equal(bridge.calls[0].params.serviceTier,'priority','fastMode=true selects priority tier');
+bridge.calls=[];await bridge.turn('lesson','标准',MODEL_ID,'high',{fastMode:false});assert.equal(bridge.calls[0].params.serviceTier,'default','fastMode=false explicitly resets thread tier to default');
 for(const [model,effort] of [[DEEP_MODEL_ID,'medium'],['gpt-6.1-sol','xhigh'],['unknown-model','high']]){
   bridge.calls=[];await assert.rejects(bridge.turn('lesson','x',model,effort));assert.equal(bridge.calls.length,0);
 }

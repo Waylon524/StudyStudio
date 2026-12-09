@@ -1,5 +1,5 @@
 import {useState} from 'react'
-import {AlertCircle,Check,Copy,Globe,HardDrive,RefreshCw,RotateCcw,Sparkles,X} from 'lucide-react'
+import {AlertCircle,Check,Copy,Globe,HardDrive,RefreshCw,RotateCcw,Sparkles,X,Zap} from 'lucide-react'
 import {
  DEFAULT_PRESET_CONFIGS,THINKING_PRESETS,effortLabel,thinkingPreset,
  type ThinkingPreset,type ThinkingPresetConfigs,type ThinkingPresetOverride
@@ -13,6 +13,8 @@ type Props={
  presetConfigs:ThinkingPresetConfigs
  onSavePresetConfigs:(next:ThinkingPresetOverride)=>Promise<void>
  onResetPresetConfigs:()=>Promise<void>
+ fastMode:boolean
+ onToggleFastMode:(next:boolean)=>Promise<void>
  catalogModels:CatalogModel[]
  onRefreshModels:()=>Promise<void>
  status:{connected:boolean;authenticated:boolean}|null
@@ -46,16 +48,22 @@ function isSlotAvailable(catalogModels:CatalogModel[],modelId:string,effort:stri
 
 export function SettingsGeneral({
  preset,onPresetChange,presetConfigs,onSavePresetConfigs,onResetPresetConfigs,
+ fastMode,onToggleFastMode,
  catalogModels,onRefreshModels,status,leftOpen,onToggleLeftOpen,onResetLayout,courses,info,conversationBusy
 }:Props){
  const {locale,setLocale,t}=useI18n()
  const [copiedPath,setCopiedPath]=useState(false)
  const [layoutResetDone,setLayoutResetDone]=useState(false)
  const [savingPreset,setSavingPreset]=useState(false)
+ const [savingFastMode,setSavingFastMode]=useState(false)
  const [savedNotice,setSavedNotice]=useState('')
  const [savedLocale,setSavedLocale]=useState<Locale|null>(null)
  const [presetError,setPresetError]=useState('')
  const [refreshingModels,setRefreshingModels]=useState(false)
+
+ const activeSlot=thinkingPreset(preset,presetConfigs)
+ const activeCatalogModel=catalogModels.find(m=>m.model===activeSlot.model||m.id===activeSlot.model)
+ const activeFastTierDesc=activeCatalogModel?.fastServiceTier?.description||''
 
  const isCustomized=THINKING_PRESETS.some(id=>{
   const cur=thinkingPreset(id,presetConfigs),def=DEFAULT_PRESET_CONFIGS[id]
@@ -124,6 +132,19 @@ export function SettingsGeneral({
    setPresetError(err.message||t('sg.presetResetFailed'))
   }finally{
    setSavingPreset(false)
+  }
+ }
+
+ async function handleToggleFastMode(){
+  const next=!fastMode
+  setSavingFastMode(true);setPresetError('')
+  try{
+   await onToggleFastMode(next)
+   flashSaved(next?t('sg.fastModeEnabled'):t('sg.fastModeDisabled'))
+  }catch(err:any){
+   setPresetError(err.message||t('sg.fastModeSaveFailed'))
+  }finally{
+   setSavingFastMode(false)
   }
  }
 
@@ -275,6 +296,32 @@ export function SettingsGeneral({
       </div>
      </div>
     })}
+   </div>
+   <div className="sg-card-list sg-fast-mode-card">
+    <div className="sg-row">
+     <div className="sg-row-info">
+      <strong className="sg-fast-mode-title">
+       <Zap size={14} className={'sg-fast-mode-icon'+(fastMode?' is-on':'')} aria-hidden="true"/>
+       <span>{t('sg.fastModeLabel')}</span>
+       {fastMode&&<span className="sg-active-tag">{t('sg.fastModeActiveTag')}</span>}
+      </strong>
+      <span>
+       {t('sg.fastModeDesc')}
+       {activeFastTierDesc?` ${t('sg.fastModeTierNote',{desc:activeFastTierDesc})}`:''}
+      </span>
+     </div>
+     <button
+      type="button"
+      role="switch"
+      aria-checked={fastMode}
+      aria-label={t('sg.fastModeLabel')}
+      className={'sg-switch'+(fastMode?' is-on':'')}
+      disabled={savingFastMode||conversationBusy}
+      onClick={()=>void handleToggleFastMode()}
+     >
+      <span className="sg-switch-thumb"/>
+     </button>
+    </div>
    </div>
    {!catalogModels.length&&<p className="sg-catalog-hint">{t('sg.waitingCatalog')}</p>}
   </section>

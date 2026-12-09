@@ -37,9 +37,16 @@ try{
   bridge.calls=[];
   const result=await bridge.turn(thread.id,'解释课件','gpt-6.1-terra','high',{cwd:course,context:'真实作答',coursePolicy:'当前 AGENTS',images:['/tmp/lesson.png']});
   assert(result.turn.id);assert.deepEqual(bridge.calls.map(x=>x.method),['turn/start']);
-  const params=bridge.calls[0].params;assert.deepEqual(params.sandboxPolicy,{type:'readOnly',networkAccess:false});assert.equal(params.effort,'high');assert.equal(params.model,'gpt-6.1-terra');assert.deepEqual(params.input[1],{type:'localImage',path:'/tmp/lesson.png'});assert.equal(params.additionalContext.course_policy.value,'当前 AGENTS');assert.equal(params.additionalContext.learning_material.value,'真实作答');
+  const params=bridge.calls[0].params;assert.deepEqual(params.sandboxPolicy,{type:'readOnly',networkAccess:false});assert.equal(params.effort,'high');assert.equal(params.model,'gpt-6.1-terra');assert.deepEqual(params.input[1],{type:'localImage',path:'/tmp/lesson.png'});assert.equal(params.additionalContext.course_policy.value,'当前 AGENTS');assert.equal(params.additionalContext.learning_material.value,'真实作答');assert.equal(params.additionalContext.study_runtime_policy,undefined,'fresh threads already receive full developerInstructions at thread/start');
   const firstStart=await bridge.newThread(undefined,'另一门课','explain',course);assert(firstStart.thread.id);assert.equal(bridge.calls.filter(x=>x.method==='config/read').length,0,'cached runtime config should serve new threads');assert.equal(bridge.calls.filter(x=>x.method==='mcpServerStatus/list').length,1,'new thread still verified');
   bridge.calls=[];await bridge.resume(thread.id,'学习','explain',course);assert(bridge.calls.some(x=>x.method==='mcpServerStatus/list'),'resume must reverify tools');assert.equal(bridge.calls.find(x=>x.method==='thread/resume').params.config.web_search,'live');assert.equal(bridge.calls.find(x=>x.method==='thread/resume').params.baseInstructions,LEARNING_BASE_INSTRUCTIONS);
+  bridge.calls=[];await bridge.turn(thread.id,'恢复后的提问','gpt-6.1-terra','high',{cwd:course,fastMode:true});
+  const resumedParams=bridge.calls[0].params;
+  assert.equal(resumedParams.serviceTier,'priority','resumed turn honors Fast Mode');
+  assert.equal(resumedParams.additionalContext.study_runtime_policy?.kind,'application','resumed thread injects application-level runtime policy update');
+  assert(resumedParams.additionalContext.study_runtime_policy.value.includes('StudyViz'),'resumed runtime policy documents built-in StudyViz engine');
+  assert(resumedParams.additionalContext.study_runtime_policy.value.includes('pdf_annotate'),'resumed runtime policy documents PDF text-box annotation compatibility protocol');
+  assert(resumedParams.additionalContext.study_runtime_policy.value.includes('::study-render'),'resumed runtime policy documents inline render placement');
   const fakeHome=path.join(root,'user-home'),fakeCourse=path.join(fakeHome,'Documents','StudyStudio','econ'),fakeIsolated=path.join(fakeHome,'Library','Application Support','Study Studio','data','codex-home');
   const fakeUserCodex=path.join(fakeHome,'.codex','config.toml');
   const isolatedDeps=configDependencies({layers:[],origins:{}},fakeCourse,fakeIsolated,{userHome:fakeHome});

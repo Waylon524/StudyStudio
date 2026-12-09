@@ -38,6 +38,21 @@ export function normalizeCatalogModel(found){
     :(supportedReasoningEfforts[0]?.reasoningEffort??null);
   const displayName=typeof found?.displayName==='string'&&found.displayName.trim()?found.displayName.trim():rawId;
   const description=typeof found?.description==='string'&&found.description.trim()?found.description.trim():'';
+  const rawTiers=Array.isArray(found?.serviceTiers)?found.serviceTiers:[];
+  const seenTiers=new Set(),serviceTiers=[];
+  for(const item of rawTiers){
+    const id=typeof item?.id==='string'?item.id.trim():'';
+    if(!id||seenTiers.has(id))continue;
+    seenTiers.add(id);
+    const name=typeof item?.name==='string'&&item.name.trim()?item.name.trim():id;
+    const tierDesc=typeof item?.description==='string'&&item.description.trim()?item.description.trim():undefined;
+    serviceTiers.push({id,name,...(tierDesc?{description:tierDesc}:{})});
+  }
+  const defaultServiceTier=typeof found?.defaultServiceTier==='string'&&found.defaultServiceTier.trim()?found.defaultServiceTier.trim():null;
+  const fastTierEntry=serviceTiers.find(item=>item.id==='priority'||item.id==='fast'||/^fast$/i.test(item.name))||null;
+  const legacyFast=Array.isArray(found?.additionalSpeedTiers)&&found.additionalSpeedTiers.some(item=>typeof item==='string'&&['fast','priority'].includes(item.trim().toLowerCase()));
+  const fastServiceTier=fastTierEntry||(legacyFast?{id:'priority',name:'Fast'}:null);
+  const supportsFastMode=Boolean(fastServiceTier);
   return {
     id:rawId,
     model:rawId,
@@ -46,7 +61,19 @@ export function normalizeCatalogModel(found){
     isDefault:Boolean(found?.isDefault||rawId===MODEL_ID),
     supportedReasoningEfforts,
     defaultReasoningEffort,
+    serviceTiers,
+    defaultServiceTier,
+    supportsFastMode,
+    fastServiceTier,
   };
+}
+
+export function resolveServiceTier(modelInfo,fastMode){
+  if(fastMode===undefined)return undefined;
+  if(fastMode===true){
+    return modelInfo?.fastServiceTier?.id||'priority';
+  }
+  return 'default';
 }
 
 export function selectModels(models){

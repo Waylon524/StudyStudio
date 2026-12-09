@@ -26,8 +26,8 @@ import {CourseAvatar} from './CourseAvatar'
 import {SettingsPage,type CatalogModel,type ManagedCourse,type ManagedSource,type SettingsSection} from './SettingsPage'
 import {EffortToggle} from './EffortSlider'
 import {
- MODEL_ID,thinkingPreset,normalizePresetConfigs,restoreThinkingPreset,
- PRESET_STORAGE_KEY,PRESET_CONFIGS_STORAGE_KEY,LEGACY_EFFORT_STORAGE_KEY,
+ MODEL_ID,thinkingPreset,normalizePresetConfigs,normalizeFastMode,restoreThinkingPreset,
+ PRESET_STORAGE_KEY,PRESET_CONFIGS_STORAGE_KEY,FAST_MODE_STORAGE_KEY,LEGACY_EFFORT_STORAGE_KEY,
  type ThinkingPreset,type ThinkingPresetConfigs,type ThinkingPresetOverride
 } from '../shared/model-presets.mjs'
 import {ThinkingIndicator} from './ThinkingIndicator'
@@ -89,6 +89,7 @@ function App(){
  const [status,setStatus]=useState<{connected:boolean;authenticated:boolean}|null>(null),[model,setModel]=useState(''),[catalogModels,setCatalogModels]=useState<CatalogModel[]>([])
  const [preset,setPreset]=useState<ThinkingPreset>(()=>restoreThinkingPreset(localStorage.getItem(PRESET_STORAGE_KEY),localStorage.getItem(LEGACY_EFFORT_STORAGE_KEY)))
  const [presetConfigs,setPresetConfigs]=useState<ThinkingPresetConfigs>(()=>{try{return normalizePresetConfigs(JSON.parse(localStorage.getItem(PRESET_CONFIGS_STORAGE_KEY)||'null'))}catch{return normalizePresetConfigs(null)}})
+ const [fastMode,setFastMode]=useState<boolean>(()=>localStorage.getItem(FAST_MODE_STORAGE_KEY)==='true')
  const [threadId,setThreadId]=useState<string|null>(null),[messages,setMessages]=useState<Message[]>([]),[loadingCourse,setLoadingCourse]=useState(true)
  const [studyMode,setStudyMode]=useState<StudyMode>('explain')
  const [courseSources,setCourseSources]=useState<Source[]>([])
@@ -180,6 +181,7 @@ function App(){
   setCatalogModels(models)
   const nextPresets=value.presets?normalizePresetConfigs(value.presets):presetConfigs
   if(value.presets){setPresetConfigs(nextPresets);localStorage.setItem(PRESET_CONFIGS_STORAGE_KEY,JSON.stringify(nextPresets))}
+  if(typeof value.fastMode==='boolean'){const normalizedFast=normalizeFastMode(value.fastMode);setFastMode(normalizedFast);localStorage.setItem(FAST_MODE_STORAGE_KEY,String(normalizedFast))}
   const preferred=nextPresets.default.model
   const picked=models.find(m=>m.model===preferred)||models.find(m=>m.model===MODEL_ID)||models.find(m=>m.isDefault)||models[0]
   setModel(picked?picked.model:'')
@@ -201,6 +203,13 @@ function App(){
   const normalized=normalizePresetConfigs(value.presets)
   setPresetConfigs(normalized)
   localStorage.setItem(PRESET_CONFIGS_STORAGE_KEY,JSON.stringify(normalized))
+  setError('')
+ }
+ async function saveFastMode(next:boolean){
+  const value=await api('/settings/fast-mode',{fastMode:next})
+  const normalized=normalizeFastMode(value.fastMode)
+  setFastMode(normalized)
+  localStorage.setItem(FAST_MODE_STORAGE_KEY,String(normalized))
   setError('')
  }
  async function openSourceFromSettings(id:string,sourceId:string,page?:number){
@@ -523,7 +532,7 @@ function App(){
   if(optimisticId){setInput(current=>current===draftBeforeSave?'':current);setPendingFiles(current=>current.filter(file=>!attached.some(sent=>sent.id===file.id)));setMessages(old=>[...old,{id:optimisticId,role:'user',text:text.trim(),attachments:attached}])}
   try{
    if(activeThread.current!==threadId||!events.current)await connect(threadId)
-   const value=await api('/turn',{threadId,text:text.trim(),attachmentIds:attached.map(a=>a.id),...(action?{action}:{}),mode:studyMode,model:turnModel,effort,reader,...(activeDocument?{activeDocument}:{})})
+   const value=await api('/turn',{threadId,text:text.trim(),attachmentIds:attached.map(a=>a.id),...(action?{action}:{}),mode:studyMode,model:turnModel,effort,fastMode,reader,...(activeDocument?{activeDocument}:{})})
    if(value.threadId&&value.threadId!==threadId){setThreadId(value.threadId);if(activeThread.current===threadId)activeThread.current=value.threadId}
    if(selected&&pdfSelectionRef.current===selected)clearPdfSelection()
    if(busyRef.current)setTurnId(value.turnId)
@@ -886,7 +895,7 @@ function App(){
         onBlur={()=>{composerComposition.current.active=false}}
         onKeyDown={handleComposerKeyDown}
        />
-       <div className="composer-footer"><div className="composer-options"><button type="button" className="attach-button icon-button" aria-label={t('composer.attach')} title={t('composer.attach')} onClick={()=>chooseFiles('conversation')} disabled={busy||uploading||loadingCourse}><Paperclip size={18}/></button><div className="study-mode-switcher" role="radiogroup" aria-label={t('mode.aria')}>{(['explain','review'] as const).map(m=><button key={m} type="button" role="radio" aria-checked={studyMode===m} title={t(`mode.${m}Desc`)} onClick={()=>void changeStudyMode(m)} disabled={busy||loadingCourse}>{t(`mode.${m}`)}</button>)}</div><EffortToggle value={preset} configs={presetConfigs} onChange={value=>{setPreset(value);setError('')}} disabled={busy||loadingCourse||!model}/>{uploading&&<span className="uploading-label">{t('app.adding')}</span>}</div><button type="button" className="continue-button" onClick={()=>void sendText('',[],'continue')} disabled={busy||!messages.some(message=>message.role==='assistant'&&message.text.trim())||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}>{t('composer.continue')}</button>{busy?<button type="button" className="send-button stop" aria-label={t('composer.stop')} onClick={stop} disabled={!turnId}><Square size={16}/></button>:<button className="send-button" type="submit" aria-label={t('composer.send')} disabled={(!input.trim()&&!pendingFiles.length)||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}><ArrowUp size={19}/></button>}</div></form>
+       <div className="composer-footer"><div className="composer-options"><button type="button" className="attach-button icon-button" aria-label={t('composer.attach')} title={t('composer.attach')} onClick={()=>chooseFiles('conversation')} disabled={busy||uploading||loadingCourse}><Paperclip size={18}/></button><div className="study-mode-switcher" role="radiogroup" aria-label={t('mode.aria')}>{(['explain','review'] as const).map(m=><button key={m} type="button" role="radio" aria-checked={studyMode===m} title={t(`mode.${m}Desc`)} onClick={()=>void changeStudyMode(m)} disabled={busy||loadingCourse}>{t(`mode.${m}`)}</button>)}</div><EffortToggle value={preset} configs={presetConfigs} fastMode={fastMode} onChange={value=>{setPreset(value);setError('')}} disabled={busy||loadingCourse||!model}/>{uploading&&<span className="uploading-label">{t('app.adding')}</span>}</div><button type="button" className="continue-button" onClick={()=>void sendText('',[],'continue')} disabled={busy||!messages.some(message=>message.role==='assistant'&&message.text.trim())||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}>{t('composer.continue')}</button>{busy?<button type="button" className="send-button stop" aria-label={t('composer.stop')} onClick={stop} disabled={!turnId}><Square size={16}/></button>:<button className="send-button" type="submit" aria-label={t('composer.send')} disabled={(!input.trim()&&!pendingFiles.length)||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}><ArrowUp size={19}/></button>}</div></form>
      </div></div>
     </section>
    </main>
@@ -931,7 +940,7 @@ function App(){
    onNewCourse={()=>{if(!busy&&!uploading&&!loadingCourse)setAdding(true)}}
    onOpenSettings={()=>showSettings()}
   />
-  {settingsOpen&&<SettingsPage revision={revision} initialSection={settingsSection} courses={managedCourses||courses} activeCourseId={courseId} currentSourceId={currentReadingSourceId} conversationBusy={busy||uploading} loading={settingsLoading} loadError={settingsError} preset={preset} onPresetChange={value=>{setPreset(value);setError('')}} presetConfigs={presetConfigs} onSavePresetConfigs={savePresetConfigs} onResetPresetConfigs={resetPresetConfigs} catalogModels={catalogModels} onRefreshModels={refreshModels} status={status} leftOpen={leftOpen} onToggleLeftOpen={()=>setLeftOpen(v=>!v)} onResetLayout={resetLayoutWidths} onCreate={async name=>{await createManagedCourse(name);void loadSettingsCourses()}} onArchive={async(id,archived)=>{await archiveManagedCourse(id,archived);void loadSettingsCourses()}} onOpen={openManagedCourse} onChanged={()=>{refresh();void loadSettingsCourses()}} onOpenSource={openSourceFromSettings} onSourcesDeleted={handleSourcesDeleted} onSourceRenamed={handleSourceRenamed} onClose={()=>setSettingsOpen(false)}/>}
+  {settingsOpen&&<SettingsPage revision={revision} initialSection={settingsSection} courses={managedCourses||courses} activeCourseId={courseId} currentSourceId={currentReadingSourceId} conversationBusy={busy||uploading} loading={settingsLoading} loadError={settingsError} preset={preset} onPresetChange={value=>{setPreset(value);setError('')}} presetConfigs={presetConfigs} onSavePresetConfigs={savePresetConfigs} onResetPresetConfigs={resetPresetConfigs} fastMode={fastMode} onToggleFastMode={saveFastMode} catalogModels={catalogModels} onRefreshModels={refreshModels} status={status} leftOpen={leftOpen} onToggleLeftOpen={()=>setLeftOpen(v=>!v)} onResetLayout={resetLayoutWidths} onCreate={async name=>{await createManagedCourse(name);void loadSettingsCourses()}} onArchive={async(id,archived)=>{await archiveManagedCourse(id,archived);void loadSettingsCourses()}} onOpen={openManagedCourse} onChanged={()=>{refresh();void loadSettingsCourses()}} onOpenSource={openSourceFromSettings} onSourcesDeleted={handleSourcesDeleted} onSourceRenamed={handleSourceRenamed} onClose={()=>setSettingsOpen(false)}/>}
  </div>
 }
 createRoot(document.getElementById('root')!).render(<React.StrictMode><I18nProvider><App/></I18nProvider></React.StrictMode>)

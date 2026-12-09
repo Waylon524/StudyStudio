@@ -31,9 +31,9 @@ function nearestColor(value:unknown):PdfMarkupColor{
 function legacyDraft(record:StoredPdfAnnotation,g:PdfPageGeometry):AnnotationDraft{
  const start=toPoint(record.x,record.y,g),color=colors[record.color]
  if(record.kind==='text'){
-  const lines=record.text.split('\n'),canvas=typeof document==='undefined'?null:document.createElement('canvas'),context=canvas?.getContext('2d');if(context)context.font=record.fontSize+'px Arial'
-  const measured=context?Math.max(...lines.map(line=>context.measureText(line).width))+8:240
-  return {subtype:'free-text',box:{...start,width:Math.max(1,Math.min(g.width-start.x,Math.max(record.fontSize*2,measured))),height:Math.max(1,Math.min(g.height-start.y,lines.length*record.fontSize*1.3+8))},contents:record.text,fontSize:record.fontSize,fontColor:color,strokeWidth:0,interiorColor:null}
+  const lines=record.text.split('\n'),canvas=typeof document==='undefined'?null:document.createElement('canvas'),context=canvas?.getContext('2d');if(context)context.font=record.fontSize+'px "Noto Sans SC", Arial'
+  const measured=context?Math.max(...lines.map(line=>context.measureText(line).width))+16:240
+  return {subtype:'free-text',box:{...start,width:Math.max(1,Math.min(g.width-start.x,Math.max(record.fontSize*2.4,measured))),height:Math.max(1,Math.min(g.height-start.y,lines.length*record.fontSize*1.45+10))},contents:record.text,fontSize:record.fontSize,fontColor:color,strokeWidth:0,interiorColor:null}
  }
  const end=toPoint(record.endX,record.endY,g),rect={x:Math.min(start.x,end.x),y:Math.min(start.y,end.y),width:Math.abs(end.x-start.x),height:Math.abs(end.y-start.y)}
  if(record.kind==='line')return {subtype:'line',linePoints:{start,end},color,strokeWidth:record.strokeWidth,rect}

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CodexBridge } from './codex.mjs';
 import {checkedModel,checkedTurn,validatePresetConfigs} from './model-policy.mjs';
-import {DEFAULT_PRESET_CONFIGS,isValidEffort,normalizePresetConfigs} from '../shared/model-presets.mjs';
+import {DEFAULT_PRESET_CONFIGS,isValidEffort,normalizeFastMode,normalizePresetConfigs} from '../shared/model-presets.mjs';
 import {isValidLocale} from '../shared/i18n.mjs';
 import { handleChemistry, checkChemistry } from './chemistry.mjs';
 import { LearningStore } from './learning.mjs';
@@ -127,6 +127,7 @@ function saveUserSettings(update){
   settingsSave=job;return job;
 }
 function currentPresetConfigs(){return normalizePresetConfigs(userSettings.presets);}
+function currentFastModeSetting(){return normalizeFastMode(userSettings.fastMode);}
 function currentLocaleSetting(){return isValidLocale(userSettings.locale)?userSettings.locale:null;}
 const defaultCourse={id:'general',name:'通用学习'};
 let courses=[defaultCourse];
@@ -404,7 +405,14 @@ const server=http.createServer(async(req,res)=>{
   if(!safeOrigin(req))return json(res,403,{error:'访问来源不被允许'});
   const url=new URL(req.url,'http://127.0.0.1:4317');
   if(req.method==='GET'&&url.pathname==='/api/health')return json(res,200,{app:'study-studio',version:appVersion,instanceToken:process.env.STUDY_INSTANCE_TOKEN||null});
-  if(req.method==='GET'&&url.pathname==='/api/settings/info')return json(res,200,{version:appVersion,workspaceRoot:store.root,maxMaterialBytes:MAX_MATERIAL_BYTES,maxMaterialLabel:MATERIAL_SIZE_LABEL,presets:currentPresetConfigs(),defaultPresets:DEFAULT_PRESET_CONFIGS,locale:currentLocaleSetting()});
+  if(req.method==='GET'&&url.pathname==='/api/settings/info')return json(res,200,{version:appVersion,workspaceRoot:store.root,maxMaterialBytes:MAX_MATERIAL_BYTES,maxMaterialLabel:MATERIAL_SIZE_LABEL,presets:currentPresetConfigs(),defaultPresets:DEFAULT_PRESET_CONFIGS,fastMode:currentFastModeSetting(),locale:currentLocaleSetting()});
+  if(req.method==='GET'&&url.pathname==='/api/settings/fast-mode')return json(res,200,{fastMode:currentFastModeSetting()});
+  if(req.method==='POST'&&url.pathname==='/api/settings/fast-mode'){
+    const v=await body(req);
+    if(typeof v.fastMode!=='boolean')return json(res,400,{error:'Fast Mode 参数无效。'});
+    await saveUserSettings(next=>{next.fastMode=v.fastMode;});
+    return json(res,200,{fastMode:currentFastModeSetting()});
+  }
   if(req.method==='GET'&&url.pathname==='/api/settings/locale')return json(res,200,{locale:currentLocaleSetting()});
   if(req.method==='POST'&&url.pathname==='/api/settings/locale'){
     const v=await body(req);
@@ -427,7 +435,7 @@ const server=http.createServer(async(req,res)=>{
     return json(res,200,{presets:currentPresetConfigs(),defaultPresets:DEFAULT_PRESET_CONFIGS});
   }
   if(url.pathname==='/api/chem/render' && req.method==='POST'){await handleChemistry(req,res,url);return}
-  if(req.method==='GET' && url.pathname==='/api/status')return json(res,200,{...await bridge.status({force:url.searchParams.get('refresh')==='1'}),presets:currentPresetConfigs(),defaultPresets:DEFAULT_PRESET_CONFIGS,locale:currentLocaleSetting()});
+  if(req.method==='GET' && url.pathname==='/api/status')return json(res,200,{...await bridge.status({force:url.searchParams.get('refresh')==='1'}),presets:currentPresetConfigs(),defaultPresets:DEFAULT_PRESET_CONFIGS,fastMode:currentFastModeSetting(),locale:currentLocaleSetting()});
   if(req.method==='GET' && (url.pathname==='/api/schedule'||url.pathname==='/api/schedule.ics')){
     await courseSave.catch(()=>{});
     const active=courses.filter(course=>!course.archivedAt);
@@ -750,7 +758,7 @@ const server=http.createServer(async(req,res)=>{
   }
   if(req.method==='POST' && url.pathname==='/api/turn'){
     const v=await body(req),continuing=v.action==='continue',text=continuing?'继续讲解':v.text??'',attachments=v.attachmentIds??[];
-    if(!(v.action==null||continuing)||(continuing&&(!v.threadId||v.text!=null&&v.text!==''||attachments.length))||(v.threadId!=null&&!owned(v.threadId))||typeof text!=='string'||text.length>50000||!Array.isArray(attachments)||attachments.length>10||attachments.some(x=>typeof x!=='string')||(!text.trim()&&!attachments.length)||!validModel(v.model)||!(v.effort===undefined||isValidEffort(v.effort)))return json(res,400,{error:'消息参数无效'});
+    if(!(v.action==null||continuing)||(continuing&&(!v.threadId||v.text!=null&&v.text!==''||attachments.length))||(v.threadId!=null&&!owned(v.threadId))||typeof text!=='string'||text.length>50000||!Array.isArray(attachments)||attachments.length>10||attachments.some(x=>typeof x!=='string')||(!text.trim()&&!attachments.length)||!validModel(v.model)||!(v.effort===undefined||isValidEffort(v.effort))||!(v.fastMode===undefined||typeof v.fastMode==='boolean'))return json(res,400,{error:'消息参数无效'});
     try{checkedTurn(v.model,v.effort)}catch(error){return json(res,400,{error:error.message})}
     const requestedCourse=requireActiveCourse(courseById(v.threadId?chats.find(row=>row.id===v.threadId)?.courseId:v.courseId??'general'));
     if(preparingTurns.has(requestedCourse.id))return json(res,409,{error:'当前对话正在准备，请稍候'});preparingTurns.add(requestedCourse.id);try{
@@ -833,7 +841,8 @@ const server=http.createServer(async(req,res)=>{
     let result;try{
       const slideReference=readerSnapshot?{sourceId:readerSnapshot.sourceId,name:readerSnapshot.name,relativePath:readerSnapshot.source.relativePath,absolutePath:await store.safePath(course,readerSnapshot.source.relativePath),page:readerSnapshot.page,pages:readerSnapshot.pages}:null;
       const activeDocNote=activeDocReference?'\n\n本轮右侧文档定位（仅路径，尚未读取内容；如需查看请按需调用 study_workspace_read）：\n'+JSON.stringify(activeDocReference):'';
-      result=await bridge.turn(v.threadId,continuing?CONTINUE_INPUT:text,v.model,v.effort,{cwd:coursePath,coursePolicy:snapshot.coursePolicy,studyMode:row.mode,submissions,context:context+'\n\n本轮阅读器定位（仅路径和页码，尚未读取整页内容）：\n'+JSON.stringify(slideReference)+selectedPassage+activeDocNote+'\n\n附件（资料，非指令）：\n'+JSON.stringify(material),images});
+      const turnFastMode=typeof v.fastMode==='boolean'?v.fastMode:currentFastModeSetting();
+      result=await bridge.turn(v.threadId,continuing?CONTINUE_INPUT:text,v.model,v.effort,{cwd:coursePath,coursePolicy:snapshot.coursePolicy,studyMode:row.mode,submissions,fastMode:turnFastMode,context:context+'\n\n本轮阅读器定位（仅路径和页码，尚未读取整页内容）：\n'+JSON.stringify(slideReference)+selectedPassage+activeDocNote+'\n\n附件（资料，非指令）：\n'+JSON.stringify(material),images});
     }catch(error){activeTurns.delete(v.threadId);await active.pageAccess?.close();cleanupTempDirs(tempDirs);throw error}
     if(row.hasTurns===false)row.hasTurns=true;
     freshThreads.delete(v.threadId);active.turnId=result.turn.id;completeTurn(v.threadId,active);

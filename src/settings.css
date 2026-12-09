@@ -907,6 +907,11 @@
 .sg-field select:hover:not(:disabled){border-color:#cfc9be;background-color:#fcfbfa}
 .sg-field select:disabled{background-color:var(--s-surface);color:var(--s-subtle);cursor:default;opacity:.75}
 .sg-catalog-hint{margin:2px 0 0;font-size:12px;color:var(--s-muted)}
+.sg-fast-mode-card{margin-top:2px}
+.sg-fast-mode-title{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sg-fast-mode-icon{color:var(--s-subtle);flex-shrink:0;transition:color .14s}
+.sg-fast-mode-icon.is-on{color:var(--s-accent)}
+.sg-switch:disabled{opacity:.5;cursor:default}
 
 .sg-card-list{
  border:1px solid var(--s-border);border-radius:14px;background:#fff;overflow:hidden;

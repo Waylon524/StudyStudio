@@ -339,4 +339,11 @@ for(const standalone of [false,true]){
 const studioLayoutCss=await fs.readFile(new URL('../src/studio-layout.css',import.meta.url),'utf8');
 assert(!/\.message[^{]*\{[^}]*content-visibility\s*:\s*auto/i.test(studioLayoutCss),'messages must not use content-visibility:auto (WebKit skipped-paint bug hides scrolled-off user prompts)');
 
-console.log('Inline visualization & StudyViz checks passed: schema layout, block IDs, unrestricted inline positioning, directive leak prevention, live streaming, reload parity, WebKit message visibility guard, copy/note stripping, KaTeX MathML, all 10 chart configs, icons, auto-wired tabs, and trusted-gesture ask gating verified.');
+const {studyInstructions,resumedThreadRuntimePolicy}=await import('../server/study-prompt.mjs');
+assert(studyInstructions.includes('StudyViz is NOT a standalone tool'),'studyInstructions clarifies StudyViz is built into canvas');
+assert(studyInstructions.includes('free-text box'),'studyInstructions clarifies PDF text-box annotation capability');
+for(const token of ['StudyViz','window.StudyViz.chart','::study-render','pdf_annotate','pdf_outline','workspace_write','chem_check']){
+  assert(resumedThreadRuntimePolicy.includes(token),`resumedThreadRuntimePolicy must include ${token}`);
+}
+
+console.log('Inline visualization & StudyViz checks passed: schema layout, block IDs, unrestricted inline positioning, directive leak prevention, live streaming, reload parity, WebKit message visibility guard, resumed-thread runtime policy sync, copy/note stripping, KaTeX MathML, all 10 chart configs, icons, auto-wired tabs, and trusted-gesture ask gating verified.');
