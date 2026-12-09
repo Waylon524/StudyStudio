@@ -39,10 +39,12 @@ export type StudyQuestion = {
   latestAttempt?: StudyAttempt | null
   reveals?: unknown[]
 }
-export type CanvasSpec = {id:string;title:string;html:string;height?:number}
+export type CanvasLayout = 'regular' | 'wide'
+export type CanvasSpec = {id:string;title:string;html:string;height?:number;layout?:CanvasLayout}
 export type SavedCanvas = CanvasSpec & {sourceId:string;threadId:string;itemId:string;savedAt:string;lastOpenedAt?:string;lastReport?:{label:string;value?:string;createdAt:string;source:'animation_report'}}
-export type UIBlock = {type: string; id?:string; html?:string; height?:number; title?: string; text?: string; content?: string; tone?: string; columns?: string[]; rows?: string[][]; items?: {title?:string;text?:string}[]; tabs?: {label:string;blocks:UIBlock[]}[]; blocks?: UIBlock[]; labels?: string[]; values?: number[]; kind?: string; question?: StudyQuestion}
+export type UIBlock = {type: string; id?:string; html?:string; height?:number; layout?:CanvasLayout; title?: string; text?: string; content?: string; tone?: string; columns?: string[]; rows?: string[][]; items?: {title?:string;text?:string}[]; tabs?: {label:string;blocks:UIBlock[]}[]; blocks?: UIBlock[]; labels?: string[]; values?: number[]; kind?: string; question?: StudyQuestion}
 export type StudySpec = { id?: string; title?: string; items: StudyQuestion[]; blocks?: UIBlock[] }
+export type StudyRenderEntry = { itemId: string; spec: StudySpec }
 export type LearningData = {
   items: StudyQuestion[]
   attempts: StudyAttempt[]

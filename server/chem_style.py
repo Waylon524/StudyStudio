@@ -162,12 +162,18 @@ def prepare_molecule_item(raw, preset):
         raise ValueError(
             f"RDKit could not draw route figure item {raw.get('id') or raw.get('label') or '<unnamed>'}: {exc}"
         ) from exc
+    label_text = str(raw.get('label') or raw.get('title') or raw.get('id') or '')
+    code_text = str(raw.get('code') or raw.get('id') or '')
+    caption_width = math.ceil(max(
+        metrics(label_text)[0] if label_text else 0,
+        metrics(code_text)[0] if code_text else 0,
+    ) + 12) if (label_text or code_text) else 0
     return {
         'type': 'molecule',
         'id': str(raw.get('id') or raw.get('code') or raw.get('label') or ''),
-        'label': str(raw.get('label') or raw.get('title') or raw.get('id') or ''),
-        'code': str(raw.get('code') or raw.get('id') or ''),
-        'width': max(depiction.width, route_figure.MIN_MOL_CELL),
+        'label': label_text,
+        'code': code_text,
+        'width': max(depiction.width, route_figure.MIN_MOL_CELL, caption_width),
         'height': depiction.height,
         'depiction': depiction,
         'record': record,
@@ -310,7 +316,10 @@ def compose(spec, rows):
     for element in elements:
         if element.kind == 'caption':
             x0, y0, x1, y1 = element.box
-            element.box = (x0, y0-12, x1, y1-12)
+            cx = (x0 + x1) / 2
+            text = element.label[6:] if element.label.startswith('label:') else element.label
+            half = metrics(text)[0] / 2 if text else (x1 - x0) / 2
+            element.box = (cx - half, y0-12, cx + half, y1-12)
     root = ET.fromstring(svg)
     for node in root.iter('{' + NS + '}text'):
         if node.get('class') not in ['arrowLabel', 'plus'] or not node.text:
@@ -374,7 +383,8 @@ def mechanism_style(svg):
 def install():
     figure_style.rdMolDraw2D.MolDraw2DSVG = fixed_drawer
     figure_style.rdMolDraw2D.PrepareAndDrawMolecule = prepare_and_draw
-    figure_style.FIGURE_PRESETS['acs'].update(bond_length_px=BOND, bond_line_width=LINE)
+    for preset in figure_style.FIGURE_PRESETS.values():
+        preset.update(bond_length_px=BOND, bond_line_width=LINE)
     route_figure.render_molecule = compact_molecule
     mechanism_scene.render_molecule = compact_molecule
     route_figure.MOL_GAP, route_figure.ROW_GAP = 3, 10

@@ -11,7 +11,7 @@ import { CodexBridge } from './codex.mjs';
 import {checkedModel,checkedTurn,validatePresetConfigs} from './model-policy.mjs';
 import {DEFAULT_PRESET_CONFIGS,isValidEffort,normalizePresetConfigs} from '../shared/model-presets.mjs';
 import {isValidLocale} from '../shared/i18n.mjs';
-import { handleChemistry } from './chemistry.mjs';
+import { handleChemistry, checkChemistry } from './chemistry.mjs';
 import { LearningStore } from './learning.mjs';
 import { createPageAccess } from './lazy-pdf.mjs';
 import { pdfPage } from './pdf-reader.mjs';
@@ -28,6 +28,7 @@ import { CourseSchedule } from './course-schedule.mjs';
 import { ImportOrganizer } from './import-organizer.mjs';
 import { CourseAvatars } from './course-avatar.mjs';
 import { prepareTeachingSpec } from '../shared/teaching-ui.mjs';
+import { collectRenderEmbedIds } from '../shared/inline-render.mjs';
 import { dataRoot } from './data-path.mjs';
 import {calculate,analyze,readSpreadsheet,analyzeSpreadsheet} from './analysis.mjs';
 import {parseAnalysisRequest} from './analysis-tools.mjs';
@@ -314,6 +315,7 @@ bridge.toolHandler=async ({threadId,turnId,tool,arguments:args,callId})=>{
   if(tool==='study_render'&&args.spec?.operation==='pdf_annotate'){tool='study_pdf_annotate';args=args.spec.arguments;if(!args||typeof args!=='object'||Array.isArray(args))throw Error('PDF 批注参数无效。');}
   if(tool==='study_render'&&args.spec?.operation==='pdf_outline'){tool='study_pdf_outline';args=args.spec.arguments;if(!args||typeof args!=='object'||Array.isArray(args))throw Error('PDF 目录参数无效。');}
   if(tool==='study_render'&&args.spec?.operation==='workspace_write'){tool='study_workspace_write';args=args.spec.arguments;if(!args||typeof args!=='object'||Array.isArray(args))throw Error('创建资料文件参数无效。');}
+  if(tool==='study_render'&&args.spec?.operation==='chem_check'){tool='study_chem_check';args=args.spec.arguments;if(!args||typeof args!=='object'||Array.isArray(args))throw Error('化学结构校验参数无效。');}
   if(tool==='study_render'){const request=parseAnalysisRequest(args.spec);if(request){tool=request.tool;args=request.arguments;}}
   const updateMemory=async value=>{const active=activeTurns.get(threadId),evidence=value.evidence;if(typeof evidence!=='string'||!evidence.trim()||evidence.length>1000||!active?.text.includes(evidence))throw Error('记忆依据必须是本轮用户消息中的原话。');const result=await store.updateMemory(course,{...value,source:`用户本轮消息（会话 ${threadId}）`});sse(threadId,{method:'study/updated',params:{threadId}});return result};
   if(tool==='study_pdf_annotate'){
@@ -328,6 +330,7 @@ bridge.toolHandler=async ({threadId,turnId,tool,arguments:args,callId})=>{
     requireActiveCourse(course);const active=activeTurns.get(threadId),release=retainCourseWrite(course);
     try{return await writeWorkspaceFileForAgent({store,course,active,args,callId,isActive:()=>activeTurns.get(threadId)===active&&!active?.completion,write:operation=>organizer._withFileChange(course,async()=>{requireActiveCourse(course);return operation()}),onUpdate:sourcesUpdated})}finally{release()}
   }
+  if(tool==='study_chem_check')return checkChemistry(args);
   if(tool==='study_calculate')return calculate(args);
   if(tool==='study_analyze'){
     if(!args.source)return analyze(args);
@@ -373,7 +376,7 @@ bridge.toolHandler=async ({threadId,turnId,tool,arguments:args,callId})=>{
     sse(threadId,{method:'study/updated',params:{threadId}});return result;
   }
   if(tool==='study_feedback'){await requireViewedAttempt(store,course,args.attemptId,activeTurns.get(threadId));const result=await store.applyFeedback(course,args);sse(threadId,{method:'study/updated',params:{threadId}});return result}
-  if(tool==='study_render'){const itemId='tool-'+callId,prepared=prepareTeachingSpec(args.spec),spec={...prepared.spec,id:prepared.spec.id||itemId};const result=prepared.questionSpec?await store.registerSet(course,{threadId,itemId,spec:{...prepared.questionSpec,id:spec.id}}):{};row.studyRenders ||= {};row.studyRenders[callId]={itemId,spec};await save();sse(threadId,{method:'study/render',params:{threadId,itemId,spec}});sse(threadId,{method:'study/updated',params:{threadId}});return {...result,rendered:true,canvases:prepared.canvases.map(({id,title})=>({id,title})),canvasSave:'Learner can click 保存到练习; rendering alone does not save a canvas or prove learning.'}}
+  if(tool==='study_render'){const itemId='tool-'+callId,prepared=prepareTeachingSpec(args.spec),spec={...prepared.spec,id:prepared.spec.id||itemId};const result=prepared.questionSpec?await store.registerSet(course,{threadId,itemId,spec:{...prepared.questionSpec,id:spec.id}}):{};row.studyRenders ||= {};row.studyRenders[callId]={itemId,spec};await save();sse(threadId,{method:'study/render',params:{threadId,itemId,spec}});sse(threadId,{method:'study/updated',params:{threadId}});return {...result,rendered:true,renderId:spec.id,embedIds:collectRenderEmbedIds(spec,itemId),canvases:prepared.canvases.map(({id,title})=>({id,title})),placement:'Insert ::study-render{id="<id>"} on its own line (NO trailing :: and NO backticks; optional width="wide") anywhere in your final answer to render that visual or block inline right there. Any unreferenced item appears at the end.',canvasSave:'Learner can click 保存到练习; rendering alone does not save a canvas or prove learning.'}}
   throw Error('不支持的工具');
 };
 function cleanupTempDirs(dirs){if(!Array.isArray(dirs))return;for(const dir of dirs)fs.rm(dir,{recursive:true,force:true}).catch(()=>{})}

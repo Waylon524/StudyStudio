@@ -52,12 +52,13 @@ export const ChemistryFigure=memo(function ChemistryFigure({kind,source,inline=f
     return()=>{disposed=true}
   },[kind,source,key,ready,active,result])
   const blocked=result?.status==='blocked_for_publication'||result?.status==='error'||result?.status==='blocked'
+  const schematicWarning=!blocked&&kind==='mechanism'&&result?.status==='ok_with_warnings'
   const Status=inline?'span':'div'
   const drawingKind=(['molecule','reaction','mechanism','equation','formula'].includes(kind)?kind:'reaction') as 'molecule'|'reaction'|'mechanism'|'equation'|'formula'
   const warnJoiner=locale==='zh-CN'?'；':'; '
   const canKatexFallback=(kind==='equation'||kind==='formula')&&Boolean(source.trim())
   const failed=Boolean(error||blocked||(result&&!result.svg))
-  const content=!ready?<Status className="figure-loading">{t('md.waitingStructure')}</Status>:!active?<Status className="figure-loading"/>:failed&&canKatexFallback?<KatexCeFallback source={source} inline={inline}/>:error?<Status role="alert" className="figure-error">{error}</Status>:!result?<Status className="figure-loading"><span className="spinner"/>{t('md.drawing')}</Status>:blocked?<Status className="figure-error" role="alert">{t('md.structureBlocked')}{result.warnings?.length?<span>{result.warnings.join(warnJoiner)}</span>:null}</Status>:result.svg?<ChemistrySvg svg={result.svg} source={source} kind={drawingKind} inline={inline}/>:<Status className="figure-error">{t('md.noStructureReturned')}</Status>
+  const content=!ready?<Status className="figure-loading">{t('md.waitingStructure')}</Status>:!active?<Status className="figure-loading"/>:failed&&canKatexFallback?<KatexCeFallback source={source} inline={inline}/>:error?<Status role="alert" className="figure-error">{error}</Status>:!result?<Status className="figure-loading"><span className="spinner"/>{t('md.drawing')}</Status>:blocked?<Status className="figure-error" role="alert">{t('md.structureBlocked')}{result.warnings?.length?<span>{result.warnings.join(warnJoiner)}</span>:null}</Status>:result.svg?<><ChemistrySvg svg={result.svg} source={source} kind={drawingKind} inline={inline}/>{schematicWarning&&!inline&&<figcaption className="figure-notes">{t('md.mechanismSchematicNote')}</figcaption>}</>:<Status className="figure-error">{t('md.noStructureReturned')}</Status>
   if(inline)return <span ref={ref} className="chem-formula-inline">{content}</span>
   return <figure ref={ref} className="chem-figure" data-kind={kind}>{content}</figure>
 })

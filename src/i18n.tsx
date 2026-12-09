@@ -417,11 +417,15 @@ const zhCN = {
   'study.frameRenderingPage': '正在渲染页面…',
   'study.frameOpeningCanvas': '正在打开画布…',
   'study.viewSource': '查看源码',
+  'study.canvasAskConfirmTitle': '向助教发送追问',
+  'study.canvasAskSend': '发送追问',
+  'study.canvasAskCancel': '取消',
 
   // Markdown & Chemistry
   'md.waitingStructure': '等待结构输入完成…',
   'md.drawing': '正在绘制…',
   'md.structureBlocked': '当前结构或电子流尚未通过校验。',
+  'md.mechanismSchematicNote': '教学示意图：含特殊电子体系，未做自动主族电子守恒校验。',
   'md.noStructureReturned': '绘图没有返回可显示的结构。',
   'md.renderRequestFailed': '绘图请求失败',
   'md.componentIncomplete': '组件内容未完成',
@@ -1477,11 +1481,15 @@ const en: Record<MessageKey, string> = {
   'study.frameRenderingPage': 'Rendering page…',
   'study.frameOpeningCanvas': 'Opening canvas…',
   'study.viewSource': 'View source',
+  'study.canvasAskConfirmTitle': 'Send follow-up to tutor',
+  'study.canvasAskSend': 'Send',
+  'study.canvasAskCancel': 'Cancel',
 
   // Markdown & Chemistry
   'md.waitingStructure': 'Waiting for structure…',
   'md.drawing': 'Rendering…',
   'md.structureBlocked': 'This structure or mechanism did not pass validation.',
+  'md.mechanismSchematicNote': 'Schematic teaching diagram (automatic main-group electron bookkeeping not applicable).',
   'md.noStructureReturned': 'Renderer returned no displayable structure.',
   'md.renderRequestFailed': 'Chemistry render failed',
   'md.componentIncomplete': 'Component incomplete',

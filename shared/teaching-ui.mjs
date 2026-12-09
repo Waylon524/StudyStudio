@@ -2,6 +2,7 @@ import {validateStudySpec} from './study-schema.mjs';
 import {validateCanvasSpec} from './canvas-schema.mjs';
 
 const types=new Set(['markdown','text','callout','table','steps','tabs','chart','question','canvas']);
+const idPattern=/^[A-Za-z0-9_-]{1,100}$/;
 export function prepareTeachingSpec(spec){
   if(!spec||typeof spec!=='object'||Array.isArray(spec)||JSON.stringify(spec).length>512000)throw Error('教学组件无效或内容过大。');
   const questions=[],canvases=[],ids=new Set();let count=0;
@@ -13,6 +14,7 @@ export function prepareTeachingSpec(spec){
         const canvas=validateCanvasSpec(block);if(ids.has(canvas.id))throw Error('画布 ID 重复。');ids.add(canvas.id);canvases.push(canvas);
         return {type:'canvas',...canvas};
       }
+      if(block.id!==undefined&&(typeof block.id!=='string'||!idPattern.test(block.id)))throw Error('教学组件块 ID 无效。');
       if(block.type==='question'){questions.push(block.question);return block;}
       if(block.type==='tabs'){
         if(!Array.isArray(block.tabs)||!block.tabs.length||block.tabs.length>10)throw Error('教学标签页无效。');

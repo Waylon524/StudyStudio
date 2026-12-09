@@ -2,9 +2,10 @@ import json
 import sys
 from copy import deepcopy
 
-from codex_organic_chem.service import chem_mechanism_render, chem_mechanism_validate, chem_route_figure
+from codex_organic_chem.service import chem_route_figure
 from chem_annotations import render_standalone_molecule_svg
-from chem_style import install, mechanism_style
+from chem_mechanism import process_mechanism
+from chem_style import install
 from chem_reagents import reagent_parts
 
 install()
@@ -56,17 +57,7 @@ def main():
         result = chem_route_figure(spec=source, formats=['svg'])
         return {'status': result['status'], 'svg': result.get('svg'), 'warnings': result.get('warnings', []), 'audit': result.get('publication_checks')}
     if kind == 'mechanism':
-        if not isinstance(source, dict) or source.get('spec_version') != '2.1':
-            raise ValueError('Mechanism requires a MechanismSpec 2.1 object.')
-        source = deepcopy(source)
-        source.setdefault('layout', {}).setdefault('renderer', 'compact')
-        validation = chem_mechanism_validate(source)
-        result = chem_mechanism_render(spec=source)
-        semantic = validation.get('semantic_checks', {}).get('status')
-        status = result.get('status', 'error')
-        if semantic != 'valid' or status == 'blocked_for_publication' or validation.get('blocking_issues'):
-            status = 'blocked_for_publication'
-        return {'status': status, 'svg': mechanism_style(result['svg']) if result.get('svg') else None, 'warnings': list(dict.fromkeys(validation.get('warnings', []) + result.get('warnings', []) + validation.get('blocking_issues', []))), 'validation': validation, 'trace': result.get('mechanism_trace'), 'audit': result.get('publication_checks', {}).get('figure_audit')}
+        return process_mechanism(source)
     raise ValueError('Unsupported chemistry kind.')
 
 

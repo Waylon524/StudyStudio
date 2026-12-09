@@ -91,7 +91,7 @@ function AnswerImageGallery({images,compact=false}:{images:StudyAnswerImage[];co
  return <div className={'study-answer-images'+(compact?' is-compact':'')} aria-label={t('study.savedImagesAria')}>{images.map((image,index)=><button type="button" className={'study-answer-image'+(expanded===image.id?' is-expanded':'')} key={image.id} aria-label={expanded===image.id?t('study.shrinkImage',{n:index+1,name:image.name}):t('study.expandImage',{n:index+1,name:image.name})} aria-expanded={expanded===image.id} onClick={()=>setExpanded(expanded===image.id?null:image.id)}><img src={image.url} alt={t('study.savedImageAlt',{n:index+1,name:image.name})} loading="lazy"/></button>)}</div>
 }
 export function latestFor(question:StudyQuestion,attempts?:StudyAttempt[]) {return question.latestAttempt||question.attempts?.at(-1)||(attempts?indexedLatestAttempt(attempts,question.id):null)||null}
-export function CanvasCard({canvas,savedCanvas}:{canvas:CanvasSpec;savedCanvas?:SavedCanvas}){
+export function CanvasCard({canvas,savedCanvas,layout}:{canvas:CanvasSpec;savedCanvas?:SavedCanvas;layout?:'regular'|'wide'}){
   const context=useStudyContext(),{data}=useCourseLearning(context.courseId,context.revision)
   const [local,setLocal]=useState<SavedCanvas|null>(null)
   useEffect(()=>{setLocal(null)},[context.courseId,context.threadId,context.itemId,canvas.id])
@@ -104,12 +104,12 @@ export function CanvasCard({canvas,savedCanvas}:{canvas:CanvasSpec;savedCanvas?:
     if(!saved||!context.courseId)return
     void studyApi('/courses/'+encodeURIComponent(context.courseId)+'/canvas/activity',{canvasId:saved.id,kind:'reported_interaction',...value}).catch(()=>{})
   }
-  return <TeachingCanvas canvas={canvas} saved={Boolean(saved)} onSave={context.courseId&&context.threadId&&context.itemId?save:undefined} onReport={report} onOpenInReader={context.onOpenCanvas?()=>context.onOpenCanvas!(canvas,{savedCanvas:saved||undefined,threadId:context.threadId||undefined,itemId:context.itemId}):undefined}/>
+  return <TeachingCanvas canvas={canvas} layout={layout||canvas.layout} saved={Boolean(saved)} onSave={context.courseId&&context.threadId&&context.itemId?save:undefined} onReport={report} onAskAgent={context.onAskAgent} onOpenInReader={context.onOpenCanvas?()=>context.onOpenCanvas!(canvas,{savedCanvas:saved||undefined,threadId:context.threadId||undefined,itemId:context.itemId}):undefined}/>
 }
-function CanvasBlock({block,disabled}:{block:UIBlock;disabled:boolean}){
+function CanvasBlock({block,disabled,layout}:{block:UIBlock;disabled:boolean;layout?:'regular'|'wide'}){
   const {t}=useI18n()
   if(disabled)return <div className="study-component-loading"><span className="spinner"/>{t('study.canvasLoading')}</div>
-  try{return <CanvasCard canvas={validateCanvasSpec(block)}/>}
+  try{return <CanvasCard canvas={validateCanvasSpec(block)} layout={layout||block.layout}/>}
   catch{return <p className="study-component-error" role="alert">{t('study.canvasInvalid')}</p>}
 }
 type QuestionCardProps={question:StudyQuestion;number?:number;disabled?:boolean;latestAttempt?:StudyAttempt|null;renderMarkdown?:(text:string)=>React.ReactNode;onSaved?:()=>void;onAskAgent?:(text:string)=>void}
@@ -268,18 +268,73 @@ export const LiveStudyBlock=memo(function LiveStudyBlock({source,streaming=false
   </div>
 })
 
-function GenericBlock({block,resolveQuestion,disabled,depth=0}:{block:UIBlock;resolveQuestion:(question:StudyQuestion)=>StudyQuestion;disabled:boolean;depth?:number}) {
+export const StudySpecBlock=memo(function StudySpecBlock({spec,fullSpec,layout}:{spec:StudySpec;fullSpec?:StudySpec;layout?:'regular'|'wide'}) {
+  const {t}=useI18n()
+  const context=useStudyContext()
+  const regSpec=fullSpec||spec
+  const regItems=useMemo(()=>Array.isArray(regSpec.items)?regSpec.items:Array.isArray(regSpec.blocks)?extractStudyQuestions(regSpec.blocks):[],[regSpec])
+  const displayItems=useMemo(()=>Array.isArray(spec.items)?spec.items:Array.isArray(spec.blocks)?extractStudyQuestions(spec.blocks):[],[spec])
+  const [saved,setSaved]=useState<StudyQuestion[]>([]),[error,setError]=useState(''),[saving,setSaving]=useState(false)
+  const {data}=useCourseLearning(context.courseId,context.revision)
+  const regSignature=useMemo(()=>regItems.length?JSON.stringify([regSpec.id||'set',regItems]):'',[regSpec.id,regItems])
+  useEffect(()=>{
+    if(!regItems.length||!context.courseId||!context.threadId||!context.itemId)return
+    const key=JSON.stringify([context.courseId,context.threadId,context.itemId,regSpec.id||'set',regSignature])
+    let active=true;setSaving(true);setError('');setSaved([])
+    if(!registrationCache.has(key)){
+      const entry=courseLearning(context.courseId)
+      const registration={request:Promise.resolve<any>(null),changed:false,notified:false}
+      registration.request=(async()=>{
+        const current=await entry.read()
+        const existing=await registeredStudySet(current,context.courseId!,context.threadId!,context.itemId!,{...regSpec,items:regItems})
+        if(existing)return {items:existing}
+        const result=await studyApi('/courses/'+encodeURIComponent(context.courseId!)+'/study/register',{threadId:context.threadId,itemId:context.itemId,spec:{...(regSpec.blocks?{id:regSpec.id,title:regSpec.title||''}:regSpec),items:regItems}})
+        registration.changed=true
+        notifyStudyChanged(context.courseId!)
+        return result
+      })().catch(err=>{if(registrationCache.get(key)===registration)registrationCache.delete(key);throw err})
+      registrationCache.set(key,registration)
+    }
+    const registration=registrationCache.get(key)!
+    registration.request.then(result=>{if(active){setSaved(result.items||result.set?.items||[]);if(registration.changed&&!registration.notified&&context.onLearningChange){registration.notified=true;context.onLearningChange()}}}).catch(err=>{if(active)setError(err.message)}).finally(()=>{if(active)setSaving(false)})
+    return ()=>{active=false}
+  },[regSignature,context.courseId,context.threadId,context.itemId,regSpec.id])
+  const index=learningIndex(data)
+  const registered=useMemo(()=>saved.map(question=>index.questions.get(question.id!)||question),[saved,index])
+  const resolveQuestion=useMemo(()=>{
+    const bySource=new Map(registered.map(question=>[question.sourceId,question]))
+    const byDisplay=new Map<StudyQuestion,StudyQuestion>()
+    regItems.forEach((question,idx)=>{
+      const match=bySource.get(question.id??String(idx+1))
+      if(match)byDisplay.set(question,match)
+    })
+    return (question:StudyQuestion)=>byDisplay.get(question)||bySource.get(question.id)||question
+  },[registered,regItems])
+  const resolvedDisplayQuestions=useMemo(()=>displayItems.map(resolveQuestion),[displayItems,resolveQuestion])
+  const isSingleCanvas=spec.blocks?.length===1&&spec.blocks[0]?.type==='canvas'
+  const showTitle=Boolean(spec.title&&!(isSingleCanvas&&spec.title===spec.blocks?.[0]?.title))
+  const questionDisabled=saving||Boolean(displayItems.length&&!registered.length)
+  return <div className={'study-set'+(isSingleCanvas&&!showTitle?' is-inline-canvas':'')}>
+    {(showTitle||saving)&&<div className="study-set-heading">{showTitle&&<h3>{spec.title}</h3>}{saving&&<span>{t('study.savingQuestions')}</span>}</div>}
+    {spec.blocks?.map((block,idx)=><GenericBlock key={block.id||block.question?.id||idx} block={block} resolveQuestion={resolveQuestion} disabled={block.type==='canvas'?false:questionDisabled} layout={layout}/>)}
+    {!spec.blocks&&resolvedDisplayQuestions.filter(q=>q&&types.has(q.type)&&typeof q.prompt==='string').map((question,idx)=><QuestionCard key={question.id||String(idx)} question={question} number={resolvedDisplayQuestions.length>1?idx+1:undefined} disabled={questionDisabled}/>)}
+    {!context.courseId&&displayItems.length>0&&<p className="study-footnote">{t('study.selectCourseFootnote')}</p>}
+    {error&&<p className="study-error" role="alert">{error}</p>}
+  </div>
+})
+
+function GenericBlock({block,resolveQuestion,disabled,depth=0,layout}:{block:UIBlock;resolveQuestion:(question:StudyQuestion)=>StudyQuestion;disabled:boolean;depth?:number;layout?:'regular'|'wide'}) {
   const {t}=useI18n()
   const context=useStudyContext(),[tab,setTab]=useState(0)
   const render=context.renderMarkdown||((text:string)=><span>{text}</span>)
   if(!block||typeof block!=='object'||depth>5)return null
-  if(block.type==='canvas')return <CanvasBlock block={block} disabled={disabled}/>
+  if(block.type==='canvas')return <CanvasBlock block={block} disabled={disabled} layout={layout}/>
   if(block.type==='question'&&block.question&&types.has(block.question.type))return <QuestionCard question={resolveQuestion(block.question)} disabled={disabled}/>
   if(block.type==='markdown'||block.type==='text')return <div className="study-ui-markdown">{render(String(block.text||block.content||''))}</div>
   if(block.type==='callout')return <aside className={'study-callout '+(block.tone==='warning'?'warning':'')}><CircleHelp size={17}/><div>{block.title&&<strong>{block.title}</strong>}{render(String(block.text||''))}</div></aside>
   if(block.type==='table'&&Array.isArray(block.columns)&&Array.isArray(block.rows))return <div className="study-table"><table><thead><tr>{block.columns.slice(0,12).map((column,i)=><th key={i}>{column}</th>)}</tr></thead><tbody>{block.rows.slice(0,100).map((row,i)=><tr key={i}>{Array.isArray(row)&&row.slice(0,12).map((cell,j)=><td key={j}>{render(String(cell??''))}</td>)}</tr>)}</tbody></table></div>
   if(block.type==='steps'&&Array.isArray(block.items))return <ol className="study-steps">{block.items.slice(0,30).map((step,i)=><li key={i}>{step.title&&<strong>{step.title}</strong>}{render(String(step.text||''))}</li>)}</ol>
-  if(block.type==='tabs'&&Array.isArray(block.tabs)&&block.tabs.length){const active=Math.min(tab,block.tabs.length-1);return <div className="study-ui-tabs"><div role="tablist">{block.tabs.slice(0,10).map((item,i)=><button key={i} role="tab" aria-selected={active===i} onClick={()=>setTab(i)}>{item.label}</button>)}</div><div role="tabpanel">{(block.tabs[active]?.blocks||[]).slice(0,30).map((child,i)=><GenericBlock key={i} block={child} resolveQuestion={resolveQuestion} disabled={disabled} depth={depth+1}/>)}</div></div>}
+  if(block.type==='tabs'&&Array.isArray(block.tabs)&&block.tabs.length){const active=Math.min(tab,block.tabs.length-1);return <div className="study-ui-tabs"><div role="tablist">{block.tabs.slice(0,10).map((item,i)=><button key={i} role="tab" aria-selected={active===i} onClick={()=>setTab(i)}>{item.label}</button>)}</div><div role="tabpanel">{(block.tabs[active]?.blocks||[]).slice(0,30).map((child,i)=><GenericBlock key={i} block={child} resolveQuestion={resolveQuestion} disabled={disabled} depth={depth+1} layout={layout}/>)}</div></div>}
   if(block.type==='chart'&&Array.isArray(block.values))return <StudyChart block={block}/>
   return <p className="study-footnote">{t('study.unsupportedBlock',{type:String(block.type||t('study.unknownType'))})}</p>
 }

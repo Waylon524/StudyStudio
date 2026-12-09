@@ -13,7 +13,7 @@ import {MediaReader} from './MediaReader'
 import {PracticeDeckReader,type PracticeDeckMode} from './PracticeDeckReader'
 import {CommandPalette,type StudyMode} from './CommandPalette'
 import {notifyStudyChanged,studyApi,syncCourseLearning} from './StudyComponents'
-import type {CanvasSpec,OpenCanvasMeta,SavedCanvas} from './study-types'
+import type {CanvasSpec,OpenCanvasMeta,SavedCanvas,StudyRenderEntry} from './study-types'
 import {isEpubSource,isHtmlSource,isImageSource,isMarkdownSource,isPdfSource,isSpreadsheetSource} from './source-types'
 import {ConversationMessages,type ConversationMessage as Message,type MessageAttachment as Attachment} from './ConversationMessages'
 import {useEventCallback} from './useEventCallback'
@@ -33,7 +33,7 @@ import {
 import {ThinkingIndicator} from './ThinkingIndicator'
 import {useComposerLayout} from './useComposerLayout'
 import {useConversationScroll} from './useConversationScroll'
-import {finalAssistantItems} from '../shared/final-messages.mjs'
+import {normalizeRenderSpec,restoreTurnMessages} from '../shared/inline-render.mjs'
 import {isContinuationMessage} from '../shared/continuation.mjs'
 import {createFinalStream,applyFinalStream,finishFinalStream,finalStreamMessages} from '../shared/final-stream.mjs'
 import {I18nProvider,tCurrent,useI18n} from './i18n'
@@ -80,15 +80,8 @@ function pdfSelectionPreview(text:string){
  return characters.length>12?characters.slice(0,12).join('')+'…':characters.join('')
 }
 async function api(path:string,body?:unknown){const res=await fetch('/api'+path,body===undefined?undefined:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const value=await res.json();if(!res.ok)throw new Error(value.error||tCurrent('app.requestFailed'));return value}
-function wrapStudySpec(spec:unknown){const json=JSON.stringify(spec);let fence='```';while(json.includes(fence))fence+='`';return `${fence}study\n${json}\n${fence}`}
 function restoreMessages(thread:any):Message[]{
- const restored:Message[]=[]
- for(const turn of thread.turns||[]){const complete=turn.status==='completed',finalIds=new Set((complete?finalAssistantItems<any>(turn.items||[]):(turn.items||[]).filter((item:any)=>item.type==='agentMessage'&&item.phase==='final_answer').slice(-1)).map((item:any)=>item.id));for(const item of turn.items||[]){
-  if(item.type==='userMessage'&&!isContinuationMessage(item,thread.turnActions?.[turn.id]))restored.push({id:item.id,role:'user',text:item.content?.filter((c:any)=>c.type==='text').map((c:any)=>c.text).join('\n')||'',attachments:thread.attachments?.[turn.id]||item.attachments||[]})
-  if(item.type==='agentMessage'&&finalIds.has(item.id))restored.push({id:item.id,role:'assistant',text:item.text,incomplete:!complete})
-  if(turn.status==='completed'&&item.type==='dynamicToolCall'&&item.tool==='study_render')try{const saved=thread.studyRenders?.[item.id],args=typeof item.arguments==='string'?JSON.parse(item.arguments):item.arguments,spec=saved?.spec||args?.spec||args;if(['calculate','analyze','spreadsheet','pdf_annotate','pdf_outline','workspace_write'].includes(args?.spec?.operation))continue;if(spec)restored.push({id:saved?.itemId||('tool-'+item.id),role:'assistant',text:wrapStudySpec(spec)})}catch{}
- }}
- return restored
+ return restoreTurnMessages(thread,{isContinuationMessage})
 }
 function App(){
  const {t,syncLocaleFromServer,courseDisplayName}=useI18n()
@@ -123,6 +116,7 @@ function App(){
  const [skippedCourseware,setSkippedCourseware]=useState<string[]>([])
  const [pendingFiles,setPendingFiles]=useState<Attachment[]>([]),[uploading,setUploading]=useState(false),[draggingFiles,setDraggingFiles]=useState(false),[activeDropZone,setActiveDropZone]=useState<DropZone|null>(null),[previewAttachment,setPreviewAttachment]=useState<Attachment|null>(null)
  const turnOutputs=useRef(new Map<string,any>())
+ const turnRenders=useRef(new Map<string,StudyRenderEntry>()),turnRendersSnapshot=useRef<StudyRenderEntry[]>([])
  const finalStream=useRef(createFinalStream()),streamFrame=useRef<number|null>(null),lastStreamPaint=useRef(0),[hasFinalOutput,setHasFinalOutput]=useState(false)
  const events=useRef<EventSource|null>(null),activeThread=useRef<string|null>(null),activeCourse=useRef('general'),busyRef=useRef(false),activation=useRef(0),fileInput=useRef<HTMLInputElement>(null),uploadTarget=useRef<UploadTarget>('conversation'),composerInput=useRef<HTMLTextAreaElement>(null)
  const composerComposition=useRef({active:false,endedAt:-Infinity})
@@ -285,14 +279,17 @@ function App(){
   if(busyRef.current||uploading)throw Error(tCurrent('app.waitForBusy'))
   setSettingsOpen(false);await activateCourse(id)
  }
+ function clearTurnRenders(){turnRenders.current.clear();turnRendersSnapshot.current=[]}
  function resetFinalOutput(update=true){if(streamFrame.current!==null)cancelAnimationFrame(streamFrame.current);streamFrame.current=null;lastStreamPaint.current=0;finalStream.current=createFinalStream();if(update)setHasFinalOutput(false)}
  function paintFinalOutput(){
-  const state=finalStream.current,visible=finalStreamMessages(state),owned=new Set(state.items.keys()),visibleIds=new Set(visible.map(item=>item.id))
+  const state=finalStream.current,renders=turnRendersSnapshot.current
+  const visible:Message[]=finalStreamMessages(state).map(item=>renders.length?{...item,renders}:item)
+  const owned=new Set(state.items.keys()),visibleIds=new Set(visible.map(item=>item.id))
   setHasFinalOutput(visible.length>0)
   setMessages(old=>{
    let changed=false
    const next=old.filter(item=>{const keep=!owned.has(item.id)||visibleIds.has(item.id);if(!keep)changed=true;return keep})
-   for(const message of visible){const index=next.findIndex(item=>item.id===message.id);if(index<0){next.push(message);changed=true}else{const previous=next[index];if(previous.text!==message.text||previous.streaming!==message.streaming||previous.incomplete!==message.incomplete){next[index]=message;changed=true}}}
+   for(const message of visible){const index=next.findIndex(item=>item.id===message.id);if(index<0){next.push(message);changed=true}else{const previous=next[index];if(previous.text!==message.text||previous.streaming!==message.streaming||previous.incomplete!==message.incomplete||previous.renders!==message.renders){next[index]=message;changed=true}}}
    return changed?next:old
   })
  }
@@ -439,7 +436,11 @@ function App(){
     turnOutputs.current.set(p.item.id,p.item);if(applyFinalStream(finalStream.current,method,p))queueFinalOutput(stream)
    }else if(method==='study/render'){
     const itemId=p.itemId||p.set?.id||crypto.randomUUID(),spec=p.spec||p.set
-    if(spec)turnOutputs.current.set(itemId,{id:itemId,type:'studyRender',text:wrapStudySpec(spec)})
+    if(spec){
+     turnRenders.current.set(itemId,{itemId,spec:normalizeRenderSpec(spec)})
+     turnRendersSnapshot.current=[...turnRenders.current.values()]
+     if(finalStream.current.items.size>0)paintFinalOutput()
+    }
     refresh()
    }else if(method==='pdf/annotations-updated'&&p.courseId===activeCourse.current&&typeof p.sourceId==='string'&&Number.isSafeInteger(p.page)){
     setPdfAnnotationUpdate(previous=>({courseId:p.courseId,sourceId:p.sourceId,page:p.page,revision:(previous?.revision||0)+1}))
@@ -447,20 +448,23 @@ function App(){
     setPdfOutlineUpdate(previous=>({courseId:p.courseId,sourceId:p.sourceId,revision:(previous?.revision||0)+1}))
    }else if(['study/updated','workspace/updated','memory/updated','sources/updated'].includes(method))refresh()
    else if(method==='study/error')setError(p.message||p.error?.message||tCurrent('app.learningSaveFailed'))
-   else if(method==='turn/started'){if(finalStream.current.finished||finalStream.current.turnId&&finalStream.current.turnId!==p.turn?.id)resetFinalOutput();finalStream.current.turnId=p.turn?.id||null;setTurnId(p.turn?.id||null)}
+   else if(method==='turn/started'){if(finalStream.current.finished||finalStream.current.turnId&&finalStream.current.turnId!==p.turn?.id){resetFinalOutput();clearTurnRenders()}finalStream.current.turnId=p.turn?.id||null;setTurnId(p.turn?.id||null)}
    else if(method==='item/started'&&p.item?.type==='contextCompaction')setProgress(tCurrent('progress.compacting'))
    else if(method==='item/completed'&&p.item?.type==='contextCompaction'){if(busyRef.current)setProgress(tCurrent('progress.continueThinking'))}
-   else if(method==='item/started'&&p.item?.type==='dynamicToolCall')setProgress(p.item.tool==='study_current_slide'?tCurrent('progress.viewingSlide'):p.item.tool==='study_pdf_annotate'?tCurrent('progress.annotatingPdf'):p.item.tool==='study_pdf_outline'?tCurrent('progress.updatingOutline'):p.item.tool==='study_workspace_write'?tCurrent('progress.writingFile'):p.item.tool==='study_workspace_list'?tCurrent('progress.browsingFiles'):p.item.tool?.includes('read')?tCurrent('progress.readingFiles'):p.item.tool?.includes('render')?tCurrent('progress.preparingPractice'):p.item.tool?.includes('memory')?tCurrent('progress.updatingMemory'):tCurrent('progress.updatingRecords'))
+   else if(method==='item/started'&&p.item?.type==='dynamicToolCall')setProgress(p.item.tool==='study_current_slide'?tCurrent('progress.viewingSlide'):p.item.tool==='study_pdf_annotate'?tCurrent('progress.annotatingPdf'):p.item.tool==='study_pdf_outline'?tCurrent('progress.updatingOutline'):p.item.tool==='study_workspace_write'?tCurrent('progress.writingFile'):p.item.tool==='study_workspace_list'?tCurrent('progress.browsingFiles'):p.item.tool==='study_chem_check'?tCurrent('md.drawing'):p.item.tool?.includes('read')?tCurrent('progress.readingFiles'):p.item.tool?.includes('render')?tCurrent('progress.preparingPractice'):p.item.tool?.includes('memory')?tCurrent('progress.updatingMemory'):tCurrent('progress.updatingRecords'))
    else if(method==='turn/completed'){
-    finishFinalOutput(p.turn?.status==='completed',p.turn?.items||[])
-    if(p.turn?.status==='completed'){
-     const visible:Message[]=[...turnOutputs.current.values()].filter(item=>item.type==='studyRender').map(item=>({id:item.id,role:'assistant',text:item.text}))
-     setMessages(old=>[...old,...visible.filter(item=>!old.some(existing=>existing.id===item.id))])
+    const completedOk=p.turn?.status==='completed'
+    const pendingRenders=completedOk?turnRendersSnapshot.current:[]
+    if(!completedOk)clearTurnRenders()
+    finishFinalOutput(completedOk,p.turn?.items||[])
+    if(completedOk&&finalStreamMessages(finalStream.current).length===0&&pendingRenders.length>0){
+     const fallbackId=pendingRenders[0].itemId
+     setMessages(old=>old.some(existing=>existing.id===fallbackId)?old:[...old,{id:fallbackId,role:'assistant',text:'',renders:pendingRenders}])
     }
-    turnOutputs.current.clear();setBusy(false);busyRef.current=false;setProgress('');setTurnId(null);refresh();if(p.turn?.status==='failed')setError(p.turn?.error?.message||tCurrent('app.replyFailed'))
+    turnOutputs.current.clear();clearTurnRenders();setBusy(false);busyRef.current=false;setProgress('');setTurnId(null);refresh();if(p.turn?.status==='failed')setError(p.turn?.error?.message||tCurrent('app.replyFailed'))
    }
-   else if(method==='error'){setError(p.error?.message||p.message||tCurrent('app.conversationError'));if(!p.willRetry){finishFinalOutput();setBusy(false);busyRef.current=false;setProgress('');setTurnId(null)}}
-   else if(method==='connection/error'){setError(p.message||tCurrent('app.connectionClosed'));finishFinalOutput();setBusy(false);busyRef.current=false;setProgress('');setTurnId(null)}
+   else if(method==='error'){setError(p.error?.message||p.message||tCurrent('app.conversationError'));if(!p.willRetry){clearTurnRenders();finishFinalOutput();setBusy(false);busyRef.current=false;setProgress('');setTurnId(null)}}
+   else if(method==='connection/error'){setError(p.message||tCurrent('app.connectionClosed'));clearTurnRenders();finishFinalOutput();setBusy(false);busyRef.current=false;setProgress('');setTurnId(null)}
   }
   stream.onerror=()=>{if(busyRef.current)setProgress(tCurrent('app.reconnecting'))}
   return new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error(tCurrent('app.connectionTimeout'))),12000);stream.onopen=()=>{clearTimeout(timer);resolve()};stream.addEventListener('error',()=>{if(stream.readyState===EventSource.CLOSED){clearTimeout(timer);reject(new Error(tCurrent('app.connectionClosedRetry')))}},{once:true})})
@@ -472,7 +476,7 @@ function App(){
   if(activeCourse.current!==id){setFocusSource(undefined)}
   clearPdfSelection()
   const readerSeq=++readerSequence.current;readingRef.current=null;setReading(null);setReaderVisible(false);setOpeningPdf(false)
-  turnOutputs.current.clear();activeCourse.current=id;setCourseId(id);localStorage.setItem('study-studio:active-course',id);setThreadId(null);setMessages([]);setCourseSources([]);setChatSearchOpen(false);setChatSearchQuery('');setPendingFiles([]);setPreviewAttachment(null);setSkippedCourseware([]);setError('');setProgress('');setInput('');setLoadingCourse(true)
+  turnOutputs.current.clear();clearTurnRenders();activeCourse.current=id;setCourseId(id);localStorage.setItem('study-studio:active-course',id);setThreadId(null);setMessages([]);setCourseSources([]);setChatSearchOpen(false);setChatSearchQuery('');setPendingFiles([]);setPreviewAttachment(null);setSkippedCourseware([]);setError('');setProgress('');setInput('');setLoadingCourse(true)
   try{
    const value=await api('/courses/'+encodeURIComponent(id)+'/conversation',model?{model}:{})
    if(seq!==activation.current)return
@@ -491,7 +495,7 @@ function App(){
  }
  async function sendText(text:string,attached=pendingFiles,action?:'continue'){
   const continuing=action==='continue'
-  if((continuing?!messages.some(message=>message.role==='assistant'&&message.text.trim()):!text.trim()&&!attached.length)||busyRef.current||busy||uploading||loadingCourse||!status?.authenticated||!threadId||!model)return
+  if((continuing?!messages.some(message=>message.role==='assistant'&&Boolean(message.text.trim()||message.renders?.length)):!text.trim()&&!attached.length)||busyRef.current||busy||uploading||loadingCourse||!status?.authenticated||!threadId||!model)return
   if(!turnModelAvailable){setError(tCurrent('composer.modelUnavailable'));return}
   const readingAtSend=readingRef.current
   const pdfReading=readingAtSend?.kind==='pdf'?readingAtSend:null
@@ -514,7 +518,7 @@ function App(){
   busyRef.current=true;setBusy(true);setError('');setProgress(tCurrent('progress.savingAnswers'))
   try{await waitForStudySubmissions(courseId)}catch(e:any){busyRef.current=false;setBusy(false);setProgress('');setError(e.message);return}
   resetScroll()
-  turnOutputs.current.clear();resetFinalOutput();setError('');setBusy(true);busyRef.current=true;setProgress(tCurrent('progress.thinking'))
+  turnOutputs.current.clear();clearTurnRenders();resetFinalOutput();setError('');setBusy(true);busyRef.current=true;setProgress(tCurrent('progress.thinking'))
   const optimisticId=!continuing?crypto.randomUUID():null
   if(optimisticId){setInput(current=>current===draftBeforeSave?'':current);setPendingFiles(current=>current.filter(file=>!attached.some(sent=>sent.id===file.id)));setMessages(old=>[...old,{id:optimisticId,role:'user',text:text.trim(),attachments:attached}])}
   try{

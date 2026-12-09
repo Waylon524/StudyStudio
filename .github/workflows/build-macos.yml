@@ -101,6 +101,7 @@ jobs:
             check-markdown \
             check-canvas \
             check-teaching-ui \
+            check-inline-viz \
             check-final-messages \
             check-final-stream \
             check-chemistry-render-queue \

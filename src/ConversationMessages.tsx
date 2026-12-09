@@ -1,12 +1,13 @@
 import {memo,useMemo,useState,type ReactNode} from 'react'
 import {BookmarkPlus,Check,Copy,ExternalLink,FileText} from 'lucide-react'
 import {Markdown} from './Markdown'
-import {StudyProvider} from './StudyComponents'
+import {StudyProvider,StudySpecBlock} from './StudyComponents'
+import {splitInlineRenders,stripInlineRenderDirectives} from '../shared/inline-render.mjs'
 import {useI18n} from './i18n'
-import type {CanvasSpec,OpenCanvasMeta} from './study-types'
+import type {CanvasLayout,CanvasSpec,OpenCanvasMeta,StudyContextValue,StudyRenderEntry,StudySpec} from './study-types'
 
 export type MessageAttachment={id:string;name:string;mime:string;scope?:'chat'|'material';url?:string;warning?:string}
-export type ConversationMessage={id:string;role:'user'|'assistant';text:string;attachments?:MessageAttachment[];streaming?:boolean;incomplete?:boolean}
+export type ConversationMessage={id:string;role:'user'|'assistant';text:string;attachments?:MessageAttachment[];renders?:StudyRenderEntry[];streaming?:boolean;incomplete?:boolean}
 type Props={
   messages:ConversationMessage[]
   courseId:string
@@ -44,6 +45,40 @@ function deriveNoteTitle(text:string,fallback:string){
   return (plain.slice(0,48).trim()||fallback)
 }
 
+type InlineRenderSlotProps={
+  baseContext:StudyContextValue
+  itemId:string
+  spec:StudySpec
+  fullSpec:StudySpec
+  layout?:CanvasLayout
+}
+
+function sameSpecSlice(a:StudySpec,b:StudySpec){
+  if(a===b)return true
+  if(a.id!==b.id||a.title!==b.title)return false
+  const ab=a.blocks,bb=b.blocks
+  if(Boolean(ab)!==Boolean(bb))return false
+  if(ab&&bb){
+    if(ab.length!==bb.length)return false
+    for(let i=0;i<ab.length;i++)if(ab[i]!==bb[i])return false
+  }
+  const ai=a.items,bi=b.items
+  if(ai.length!==bi.length)return false
+  for(let i=0;i<ai.length;i++)if(ai[i]!==bi[i])return false
+  return true
+}
+
+const InlineRenderSlot=memo(function InlineRenderSlot({baseContext,itemId,spec,fullSpec,layout}:InlineRenderSlotProps){
+  const entryContext=useMemo(()=>({...baseContext,itemId}),[baseContext,itemId])
+  return <StudyProvider value={entryContext}><StudySpecBlock spec={spec} fullSpec={fullSpec} layout={layout}/></StudyProvider>
+},(prev,next)=>
+  prev.baseContext===next.baseContext
+  &&prev.itemId===next.itemId
+  &&prev.layout===next.layout
+  &&prev.fullSpec===next.fullSpec
+  &&sameSpecSlice(prev.spec,next.spec)
+)
+
 // Existing message objects are retained when the live tail changes. Neither
 // typing nor reader updates need to revisit the saved conversation subtree.
 const Message=memo(function Message({
@@ -56,11 +91,23 @@ const Message=memo(function Message({
   const [savedNote,setSavedNote]=useState<{sourceId:string;name:string}|null>(null)
   const [saveError,setSaveError]=useState('')
   const context=useMemo(()=>({courseId,threadId:threadId||undefined,itemId:message.id,onLearningChange,onAskAgent,onOpenCanvas,renderMarkdown}),[courseId,threadId,message.id,onLearningChange,onAskAgent,onOpenCanvas,renderMarkdown])
-  const showActions=message.role==='assistant'&&!message.streaming&&!message.incomplete&&Boolean(message.text.trim())&&!PURE_STUDY_FENCE.test(message.text.trim())
+  const segments=useMemo(()=>
+    message.role==='assistant'
+      ?splitInlineRenders(message.text,message.renders,{streaming:Boolean(message.streaming),incomplete:Boolean(message.incomplete)})
+      :[]
+  ,[message.role,message.text,message.renders,message.streaming,message.incomplete])
+  const lastMarkdownIndex=useMemo(()=>{
+    for(let i=segments.length-1;i>=0;i--)if(segments[i].kind==='markdown')return i
+    return -1
+  },[segments])
+  const cleanCopyText=useMemo(()=>
+    message.role==='assistant'?stripInlineRenderDirectives(message.text,message.renders,{mode:'plain'}):message.text
+  ,[message.role,message.text,message.renders])
+  const showActions=message.role==='assistant'&&!message.streaming&&!message.incomplete&&Boolean(cleanCopyText.trim())&&!PURE_STUDY_FENCE.test(message.text.trim())
 
   async function copyReply(){
     try{
-      await navigator.clipboard.writeText(message.text)
+      await navigator.clipboard.writeText(cleanCopyText)
       setCopied(true)
       setTimeout(()=>setCopied(false),1800)
     }catch{}
@@ -70,11 +117,12 @@ const Message=memo(function Message({
     if(savingNote)return
     setSavingNote(true);setSaveError('')
     try{
-      const title=deriveNoteTitle(message.text,t('msg.defaultNoteTitle'))
+      const noteContent=stripInlineRenderDirectives(message.text,message.renders,{mode:'note'})
+      const title=deriveNoteTitle(cleanCopyText,t('msg.defaultNoteTitle'))
       const res=await fetch('/api/courses/'+encodeURIComponent(courseId)+'/notes',{
         method:'POST',
         headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({title,content:message.text,folder:'笔记'}),
+        body:JSON.stringify({title,content:noteContent,folder:'笔记'}),
       })
       const value=await res.json()
       if(!res.ok)throw new Error(value.error||t('msg.saveNoteFailed'))
@@ -93,7 +141,15 @@ const Message=memo(function Message({
     {message.role==='user'
       ?<div className="user-bubble">{message.text}{!!message.attachments?.length&&<div className="message-attachments">{message.attachments.map(attachment=><button key={attachment.id} type="button" aria-label={t('composer.viewAttachment',{name:attachment.name})} onClick={()=>onOpenAttachment(attachment)}>{attachment.mime?.startsWith('image/')?<img src={attachment.url||'/api/courses/'+encodeURIComponent(courseId)+'/attachments/'+encodeURIComponent(attachment.id)} alt={attachment.name}/>:<FileText size={18}/>}<span>{attachment.name}</span></button>)}</div>}</div>
       :<>
-        <StudyProvider value={context}><Markdown text={message.text} streaming={message.streaming} incomplete={message.incomplete} allowStudy={!message.incomplete} onOpenSource={onOpenSource}/></StudyProvider>
+        {segments.map((segment,index)=>{
+          if(segment.kind==='markdown'){
+            return <StudyProvider key={'md-'+index} value={context}><Markdown text={segment.text} streaming={Boolean(message.streaming&&index===lastMarkdownIndex)} incomplete={message.incomplete} allowStudy={!message.incomplete} onOpenSource={onOpenSource}/></StudyProvider>
+          }
+          if(segment.kind==='render'){
+            return <InlineRenderSlot key={segment.key} baseContext={context} itemId={segment.itemId} spec={segment.spec} fullSpec={segment.fullSpec} layout={segment.layout}/>
+          }
+          return null
+        })}
         {message.incomplete&&<span className="answer-incomplete">{t('app.replyIncomplete')}</span>}
         {showActions&&<div className={'message-actions'+(savedNote||saveError?' is-visible':'')}>
           <button type="button" className="message-action-btn" onClick={()=>void copyReply()} title={t('msg.copyMarkdownTitle')}>

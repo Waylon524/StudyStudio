@@ -1,9 +1,13 @@
 import {useEffect,useMemo,useRef,useState} from 'react'
+import katex from 'katex'
+import 'katex/contrib/mhchem'
 import {getCurrentLocale,tCurrent,useI18n} from './i18n'
 import {chemistryRenderQueue} from './chemistry-client'
 import {sanitizeChemistrySvg} from './ChemistrySvg'
+import {STUDY_VIZ_BASE_STYLE,buildStudyVizRuntimeScript} from './study-viz-runtime'
 
 export type CanvasReport={label:string;value?:string}
+export type CanvasAskRequest={prompt:string;title?:string}
 
 export const HTML_SANDBOX_POLICY="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'"
 export const HTML_SANDBOX_ATTR='allow-scripts'
@@ -13,17 +17,21 @@ const safeJSON=(value:unknown)=>JSON.stringify(value).replace(/</g,'\\u003c').re
 const escapeTitle=(value:string)=>value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
 
 const CHEM_HELPER_STYLE="chem-figure,[data-chem]{display:inline-flex;align-items:center;justify-content:center;max-width:100%;vertical-align:middle;color:#000;line-height:normal}chem-figure[block],[data-chem-block]{display:flex;margin:.4em auto}.study-chem-svg{display:block;height:auto;max-width:100%;overflow:visible;fill:currentColor}.study-chem-loading{font-size:12px;color:#7c8c88}.study-chem-error{font-size:12px;color:#976339}"
-const FRAGMENT_BASE_STYLE="html{color-scheme:light;background:#fff;color:#383633;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}body{margin:0;padding:16px;box-sizing:border-box;min-height:100vh}*,*::before,*::after{box-sizing:border-box}canvas,svg,img{max-width:100%}button,input,select,textarea{font:inherit}button{cursor:pointer}:focus-visible{outline:2px solid #ad8d79;outline-offset:3px}.study-canvas-paused *, .study-canvas-paused *::before,.study-canvas-paused *::after{animation-play-state:paused!important}"+CHEM_HELPER_STYLE+"@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}"
+const FRAGMENT_BASE_STYLE=STUDY_VIZ_BASE_STYLE+CHEM_HELPER_STYLE
 const PAUSE_ONLY_STYLE='.study-canvas-paused *, .study-canvas-paused *::before,.study-canvas-paused *::after{animation-play-state:paused!important}'+CHEM_HELPER_STYLE
 
 const ALLOWED_CANVAS_CHEM_KINDS=new Set(['molecule','reaction','mechanism','equation','formula'])
 
-function buildBootstrap(token:string){
+function buildBootstrap(token:string,mode:'canvas'|'document'='canvas',layout:'regular'|'wide'='regular',fullDoc=false){
   const fallbackErr=safeJSON(tCurrent('study.frameDocError'))
   const chemLoadingText=safeJSON(tCurrent('md.drawing'))
   const chemFailedText=safeJSON(tCurrent('md.renderRequestFailed'))
+  const vizRuntime=buildStudyVizRuntimeScript({standalone:false})
   return `(()=>{
     const token=${safeJSON(token)};
+    document.documentElement.setAttribute('data-viz-mode',${safeJSON(mode)});
+    document.documentElement.setAttribute('data-viz-layout',${safeJSON(layout)});
+    ${fullDoc?"document.documentElement.setAttribute('data-viz-full-doc','true');":''}
     for(const key of ['RTCPeerConnection','webkitRTCPeerConnection']){try{Object.defineProperty(window,key,{value:undefined,writable:false,configurable:false})}catch{}}
     const send=(type,detail={})=>parent.postMessage({source:'study-canvas',token,type,...detail},'*');
     addEventListener('error',event=>send('error',{message:String(event.message||${fallbackErr}).slice(0,1000)}));
@@ -47,6 +55,7 @@ function buildBootstrap(token:string){
     function schedule(id,entry){entry.native=nativeRAF(time=>{entry.native=null;if(!active)return;pending.delete(id);entry.callback(time)})}
     window.requestAnimationFrame=callback=>{const id=nextFrame++,entry={callback,native:null};pending.set(id,entry);if(active)schedule(id,entry);return id};
     window.cancelAnimationFrame=id=>{const entry=pending.get(id);if(entry&&entry.native!==null)nativeCancel(entry.native);pending.delete(id)};
+    ${vizRuntime}
     const chemPending=new Map(),chemCache=new Map();
     let chemReqSeq=0,chemMountSeq=0;
     const normKind=value=>{const k=String(value||'molecule').trim().toLowerCase();return k==='smiles'?'molecule':k};
@@ -97,11 +106,13 @@ function buildBootstrap(token:string){
         if(maxWidth)svg.style.maxWidth=maxWidth;
         if(maxHeight)svg.style.maxHeight=maxHeight;
         el.replaceChildren(svg);
+        scheduleResize();
         return res;
       }catch(err){
         if(el.__studyChemSeq===seq){
           const box=document.createElement('span');box.className='study-chem-error';box.textContent=err&&err.message?err.message:${chemFailedText};
           el.replaceChildren(box);
+          scheduleResize();
         }
         throw err;
       }
@@ -144,6 +155,14 @@ function buildBootstrap(token:string){
         else slot.reject(new Error(event.data.error||${chemFailedText}));
         return;
       }
+      if(event.data.type==='math-result'){
+        const slot=mathPending.get(event.data.requestId);
+        if(!slot)return;
+        mathPending.delete(event.data.requestId);
+        if(event.data.ok)slot.resolve(String(event.data.html||''));
+        else slot.reject(new Error(event.data.error||'Math render failed'));
+        return;
+      }
       if(event.data.type!=='visibility')return;
       const next=event.data.active===true;if(next===active)return;active=next;
       document.documentElement.classList.toggle('study-canvas-paused',!active);
@@ -161,7 +180,7 @@ function buildBootstrap(token:string){
         observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['kind','data-kind','data-chem','data-source','source','scale','data-scale']});
       }
     };
-    const ready=()=>{startChem();send('ready')};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ready,{once:true});else ready();
+    const ready=()=>{startChem();startViz();send('ready');scheduleResize();};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ready,{once:true});else ready();
   })();`
 }
 
@@ -169,9 +188,16 @@ const isFullHtmlDocument=(html:string)=>/^\s*(?:<!--[\s\S]*?-->\s*)*(?:<!doctype
 
 // Only this isolated document executes authored content. The host renders
 // no authored HTML, evaluates no authored scripts, and grants no app origin.
-export function buildSandboxedHtmlDocument(rawHtml:string,token:string){
-  const bootstrap=buildBootstrap(token)
-  if(isFullHtmlDocument(rawHtml)){
+export function buildSandboxedHtmlDocument(
+  rawHtml:string,
+  token:string,
+  options?:{mode?:'canvas'|'document';layout?:'regular'|'wide'}
+){
+  const mode=options?.mode||'canvas'
+  const layout=options?.layout||'regular'
+  const fullDoc=isFullHtmlDocument(rawHtml)
+  const bootstrap=buildBootstrap(token,mode,layout,fullDoc)
+  if(fullDoc){
     const headInjection=`<meta http-equiv="Content-Security-Policy" content="${HTML_SANDBOX_POLICY}"><style>${PAUSE_ONLY_STYLE}</style><script>${bootstrap}</script>`
     if(/<head\b[^>]*>/i.test(rawHtml))return rawHtml.replace(/<head\b[^>]*>/i,match=>match+headInjection)
     if(/<html\b[^>]*>/i.test(rawHtml))return rawHtml.replace(/<html\b[^>]*>/i,match=>`${match}<head><meta charset="utf-8">${headInjection}</head>`)
@@ -179,17 +205,19 @@ export function buildSandboxedHtmlDocument(rawHtml:string,token:string){
     return rawHtml.replace(/<!doctype[^>]*>/i,match=>`${match}<head><meta charset="utf-8">${headInjection}</head>`)
   }
   const lang=getCurrentLocale()
-  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${HTML_SANDBOX_POLICY}"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${FRAGMENT_BASE_STYLE}</style><script>${bootstrap}</script></head><body>${rawHtml}</body></html>`
+  const bodyContent=mode==='canvas'?`<div id="study-viz-root" class="viz-root">${rawHtml}</div>`:rawHtml
+  return `<!doctype html><html lang="${lang}" data-viz-mode="${mode}" data-viz-layout="${layout}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${HTML_SANDBOX_POLICY}"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${FRAGMENT_BASE_STYLE}</style><script>${bootstrap}</script></head><body>${bodyContent}</body></html>`
 }
 
-export function buildCanvasDocument(canvas:{html:string},token:string){
-  return buildSandboxedHtmlDocument(canvas.html,token)
+export function buildCanvasDocument(canvas:{html:string;layout?:'regular'|'wide'},token:string){
+  return buildSandboxedHtmlDocument(canvas.html,token,{mode:'canvas',layout:canvas.layout||'regular'})
 }
 
 export function buildStandaloneHtmlFile(title:string,rawHtml:string){
   if(isFullHtmlDocument(rawHtml))return rawHtml
   const lang=getCurrentLocale()
-  return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeTitle(title)}</title><style>${FRAGMENT_BASE_STYLE}</style></head><body>${rawHtml}</body></html>`
+  const runtime=`(()=>{${buildStudyVizRuntimeScript({standalone:true})}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',startViz,{once:true});else startViz();})();`
+  return `<!doctype html><html lang="${lang}" data-viz-mode="document"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeTitle(title)}</title><style>${FRAGMENT_BASE_STYLE}</style><script>${runtime}</script></head><body><div id="study-viz-root" class="viz-root">${rawHtml}</div></body></html>`
 }
 
 type Props={
@@ -197,32 +225,35 @@ type Props={
   title:string
   runKey?:number
   mode?:'canvas'|'document'
+  layout?:'regular'|'wide'
   forceActive?:boolean
   paused?:boolean
   className?:string
   loadingLabel?:string
   onReport?:(report:CanvasReport)=>void
+  onResize?:(height:number)=>void
+  onAskRequest?:(request:CanvasAskRequest)=>void
   onEscapeClose?:()=>void
   onRetry?:()=>void
   onViewSource?:()=>void
 }
 
 export function SandboxedHtmlFrame({
-  html,title,runKey=0,mode='canvas',forceActive=false,paused=false,className,
-  loadingLabel,onReport,onEscapeClose,onRetry,onViewSource
+  html,title,runKey=0,mode='canvas',layout='regular',forceActive=false,paused=false,className,
+  loadingLabel,onReport,onResize,onAskRequest,onEscapeClose,onRetry,onViewSource
 }:Props){
   const {t}=useI18n()
   const iframe=useRef<HTMLIFrameElement>(null),stage=useRef<HTMLDivElement>(null)
-  const callbacks=useRef({onReport,onEscapeClose})
-  callbacks.current={onReport,onEscapeClose}
+  const callbacks=useRef({onReport,onResize,onAskRequest,onEscapeClose})
+  callbacks.current={onReport,onResize,onAskRequest,onEscapeClose}
   const [internalRun,setInternalRun]=useState(0)
   const [loading,setLoading]=useState(true)
   const [readyOnce,setReadyOnce]=useState(false)
   const [runtimeError,setRuntimeError]=useState('')
   const [bannerDismissed,setBannerDismissed]=useState(false)
   const token=useMemo(()=>crypto.randomUUID(),[html,runKey,internalRun])
-  const source=useMemo(()=>buildSandboxedHtmlDocument(html,token),[html,token])
-  const visibility=useRef(true),lastReportAt=useRef(0)
+  const source=useMemo(()=>buildSandboxedHtmlDocument(html,token,{mode,layout}),[html,token,mode,layout])
+  const visibility=useRef(true),lastReportAt=useRef(0),lastAskAt=useRef(0)
 
   const sendVisibility=()=>{
     const active=!paused&&!document.hidden&&(forceActive||visibility.current)
@@ -231,7 +262,7 @@ export function SandboxedHtmlFrame({
 
   useEffect(()=>{
     setLoading(true);setReadyOnce(false);setRuntimeError('');setBannerDismissed(false)
-    let ready=false,disposed=false,chemRequestCount=0,chemScopeSeq=0
+    let ready=false,disposed=false,chemRequestCount=0,chemScopeSeq=0,mathRequestCount=0
     const timeout=window.setTimeout(()=>{
       setLoading(false)
       setRuntimeError(mode==='document'?tCurrent('study.frameTimeoutDoc'):tCurrent('study.frameTimeoutCanvas'))
@@ -240,11 +271,42 @@ export function SandboxedHtmlFrame({
       if(disposed)return
       iframe.current?.contentWindow?.postMessage({source:'study-canvas-host',token,type:'chem-result',requestId,...payload},'*')
     }
+    const replyMath=(requestId:string,payload:Record<string,unknown>)=>{
+      if(disposed)return
+      iframe.current?.contentWindow?.postMessage({source:'study-canvas-host',token,type:'math-result',requestId,...payload},'*')
+    }
     const receive=(event:MessageEvent)=>{
       if(event.source!==iframe.current?.contentWindow||event.data?.source!=='study-canvas'||event.data?.token!==token)return
       const data=event.data
       if(data.type==='ready'){
         ready=true;clearTimeout(timeout);setLoading(false);setReadyOnce(true);sendVisibility()
+      }else if(data.type==='resize'&&mode==='canvas'){
+        const h=Number(data.height)
+        if(Number.isFinite(h)&&h>=100&&h<=1400){
+          callbacks.current.onResize?.(Math.max(140,Math.min(1200,Math.round(h))))
+        }
+      }else if(data.type==='ask'&&mode==='canvas'){
+        const prompt=typeof data.prompt==='string'?data.prompt.trim():''
+        if(!prompt||prompt.length>800)return
+        const now=Date.now()
+        if(now-lastAskAt.current<450)return
+        lastAskAt.current=now
+        const askTitle=typeof data.title==='string'&&data.title.trim()?data.title.trim().slice(0,160):undefined
+        callbacks.current.onAskRequest?.({prompt,...(askTitle?{title:askTitle}:{})})
+      }else if(data.type==='math-render'){
+        const requestId=typeof data.requestId==='string'&&data.requestId.length<=64?data.requestId:''
+        if(!requestId)return
+        const tex=typeof data.tex==='string'?data.tex.trim():''
+        if(!tex||tex.length>8000||++mathRequestCount>200){
+          replyMath(requestId,{ok:false,error:'Invalid math input'})
+          return
+        }
+        try{
+          const rendered=katex.renderToString(tex,{displayMode:Boolean(data.display),output:'mathml',throwOnError:false,strict:'ignore',trust:false})
+          replyMath(requestId,{ok:true,html:rendered})
+        }catch(err){
+          replyMath(requestId,{ok:false,error:err instanceof Error?err.message:'Math render failed'})
+        }
       }else if(data.type==='chem-render'){
         const requestId=typeof data.requestId==='string'&&data.requestId.length<=64?data.requestId:''
         if(!requestId)return
