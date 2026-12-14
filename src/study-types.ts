@@ -18,6 +18,7 @@ export type StudyAttempt = {
 }
 export type PracticeCategory = { unit: string; knowledgePoint: string }
 export type StudyQuestion = {
+  revealKind?:string
   version?:number
   previousAttempts?:StudyAttempt[]
   priorVersions?:Record<number,StudyQuestion>
@@ -44,10 +45,11 @@ export type StudyQuestion = {
   latestAttempt?: StudyAttempt | null
   reveals?: unknown[]
 }
+export type CanvasRef={threadId?:string;itemId?:string;id:string;state?:unknown}
 export type CanvasLayout = 'regular' | 'wide'
-export type CanvasSpec = {id:string;title:string;html:string;height?:number;layout?:CanvasLayout}
+export type CanvasSpec = {family?:string;previous?:string;id:string;title:string;html:string;height?:number;layout?:CanvasLayout}
 export type SavedCanvas = CanvasSpec & {sourceId:string;threadId:string;itemId:string;savedAt:string;lastOpenedAt?:string;lastReport?:{label:string;value?:string;createdAt:string;source:'animation_report'}}
-export type UIBlock = {type: string; id?:string; html?:string; height?:number; layout?:CanvasLayout; title?: string; text?: string; content?: string; tone?: string; columns?: string[]; rows?: string[][]; items?: {title?:string;text?:string}[]; tabs?: {label:string;blocks:UIBlock[]}[]; blocks?: UIBlock[]; labels?: string[]; values?: number[]; kind?: string; question?: StudyQuestion}
+export type UIBlock = {type: string; id?:string; html?:string; height?:number; layout?:CanvasLayout; title?: string; text?: string; content?: string; tone?: string; columns?: string[]; rows?: string[][]; prediction?:boolean; hash?:string; sourceId?:string; page?:number; items?: {title?:string;text?:string;x?:number;y?:number}[]; tabs?: {label:string;blocks:UIBlock[]}[]; blocks?: UIBlock[]; labels?: string[]; values?: number[]; kind?: string; question?: StudyQuestion}
 export type StudySpec = { id?: string; title?: string; items: StudyQuestion[]; blocks?: UIBlock[] }
 export type StudyRenderEntry = { itemId: string; spec: StudySpec }
 export type LearningData = {
@@ -67,12 +69,13 @@ export type OpenCanvasMeta = {
   itemId?: string
 }
 export type StudyContextValue = {
+  onOpenSource?:(id:string,page?:number)=>void
   courseId?: string
   threadId?: string | null
   itemId?: string
   revision?: number
   onLearningChange?: () => void
-  onAskAgent?: (text: string) => void
+  onAskAgent?: (text: string, ref?:CanvasRef) => void
   onOpenCanvas?: (canvas: CanvasSpec, meta?: OpenCanvasMeta) => void
   renderMarkdown?: (text: string) => ReactNode
 }

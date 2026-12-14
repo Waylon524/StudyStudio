@@ -277,6 +277,8 @@ try {
   });
   const turnParams = bridge.calls[0].params;
   assert.equal(turnParams.additionalContext.course_policy.value, 'AGENTS');
+  assert.equal(turnParams.additionalContext.study_visual_policy.kind, 'application');
+  assert.match(turnParams.additionalContext.study_visual_policy.value, /annotated_figure/);
   assert(turnParams.additionalContext.study_mode_policy.value.includes('review'), 'studyMode policy injected on turn/start');
   assert(turnParams.additionalContext.study_mode_policy.value.includes('独立作答'), 'review mode incorporates active practice');
   bridge.calls = [];

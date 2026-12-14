@@ -660,6 +660,7 @@ export const LearningArea = memo(function LearningArea({
                             <CanvasCard
                               canvas={{
                                 id: canvas.sourceId,
+                                family: canvas.family,previous: canvas.previous,layout: canvas.layout,
                                 title: canvas.title,
                                 html: canvas.html,
                                 height: canvas.height,

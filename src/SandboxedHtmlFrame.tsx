@@ -1,4 +1,8 @@
 import {useEffect,useMemo,useRef,useState} from 'react'
+import sessionScript from './viz-session.js?raw'
+import libraryScript from './viz-library.js?raw'
+import {saveState} from './canvas-session'
+import {readDraft} from './drafts'
 import katex from 'katex'
 import 'katex/contrib/mhchem'
 import {getCurrentLocale,tCurrent,useI18n} from './i18n'
@@ -22,7 +26,7 @@ const PAUSE_ONLY_STYLE='.study-canvas-paused *, .study-canvas-paused *::before,.
 
 const ALLOWED_CANVAS_CHEM_KINDS=new Set(['molecule','reaction','mechanism','equation','formula'])
 
-function buildBootstrap(token:string,mode:'canvas'|'document'='canvas',layout:'regular'|'wide'='regular',fullDoc=false){
+function buildBootstrap(token:string,mode:'canvas'|'document'='canvas',layout:'regular'|'wide'='regular',fullDoc=false,initial?:unknown){
   const fallbackErr=safeJSON(tCurrent('study.frameDocError'))
   const chemLoadingText=safeJSON(tCurrent('md.drawing'))
   const chemFailedText=safeJSON(tCurrent('md.renderRequestFailed'))
@@ -55,6 +59,13 @@ function buildBootstrap(token:string,mode:'canvas'|'document'='canvas',layout:'r
     function schedule(id,entry){entry.native=nativeRAF(time=>{entry.native=null;if(!active)return;pending.delete(id);entry.callback(time)})}
     window.requestAnimationFrame=callback=>{const id=nextFrame++,entry={callback,native:null};pending.set(id,entry);if(active)schedule(id,entry);return id};
     window.cancelAnimationFrame=id=>{const entry=pending.get(id);if(entry&&entry.native!==null)nativeCancel(entry.native);pending.delete(id)};
+    ${sessionScript}
+    ${libraryScript}
+    const session=createSession(${safeJSON(initial??null)},data=>send('snapshot',{data}));
+    const vizExtras={state:session.state,...vizLibrary()};
+    addEventListener('message',e=>{
+      if(e.source===parent&&e.data?.token===token&&e.data.type==='restore')session.restore(e.data.state)
+    });
     ${vizRuntime}
     const chemPending=new Map(),chemCache=new Map();
     let chemReqSeq=0,chemMountSeq=0;
@@ -180,7 +191,14 @@ function buildBootstrap(token:string,mode:'canvas'|'document'='canvas',layout:'r
         observer.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['kind','data-kind','data-chem','data-source','source','scale','data-scale']});
       }
     };
-    const ready=()=>{startChem();startViz();send('ready');scheduleResize();};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ready,{once:true});else ready();
+    const ready=()=>{startChem();startViz();mountLabs();
+      if(${safeJSON(mode)}==='canvas')session.ready();
+      send('ready');scheduleResize();
+      if(${safeJSON(mode)}==='canvas')nativeRAF(()=>{scheduleResize();
+        setTimeout(()=>{const root=document.getElementById('study-viz-root');
+          if(root&&active&&!root.innerText.trim()&&!root.querySelector('canvas,svg,img,input,video,math,button'))send('error',{message:'No visible content'})
+        },1500)
+      });};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ready,{once:true});else ready();
   })();`
 }
 
@@ -191,12 +209,12 @@ const isFullHtmlDocument=(html:string)=>/^\s*(?:<!--[\s\S]*?-->\s*)*(?:<!doctype
 export function buildSandboxedHtmlDocument(
   rawHtml:string,
   token:string,
-  options?:{mode?:'canvas'|'document';layout?:'regular'|'wide'}
+  options?:{initial?:unknown;mode?:'canvas'|'document';layout?:'regular'|'wide'}
 ){
   const mode=options?.mode||'canvas'
   const layout=options?.layout||'regular'
   const fullDoc=isFullHtmlDocument(rawHtml)
-  const bootstrap=buildBootstrap(token,mode,layout,fullDoc)
+  const bootstrap=buildBootstrap(token,mode,layout,fullDoc,options?.initial)
   if(fullDoc){
     const headInjection=`<meta http-equiv="Content-Security-Policy" content="${HTML_SANDBOX_POLICY}"><style>${PAUSE_ONLY_STYLE}</style><script>${bootstrap}</script>`
     if(/<head\b[^>]*>/i.test(rawHtml))return rawHtml.replace(/<head\b[^>]*>/i,match=>match+headInjection)
@@ -213,11 +231,37 @@ export function buildCanvasDocument(canvas:{html:string;layout?:'regular'|'wide'
   return buildSandboxedHtmlDocument(canvas.html,token,{mode:'canvas',layout:canvas.layout||'regular'})
 }
 
-export function buildStandaloneHtmlFile(title:string,rawHtml:string){
-  if(isFullHtmlDocument(rawHtml))return rawHtml
+export function buildStandaloneHtmlFile(title:string,rawHtml:string,initial?:unknown,note='',assets:Map<string,string>=new Map()){
   const lang=getCurrentLocale()
-  const runtime=`(()=>{${buildStudyVizRuntimeScript({standalone:true})}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',startViz,{once:true});else startViz();})();`
-  return `<!doctype html><html lang="${lang}" data-viz-mode="document"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeTitle(title)}</title><style>${FRAGMENT_BASE_STYLE}</style><script>${runtime}</script></head><body><div id="study-viz-root" class="viz-root">${rawHtml}</div></body></html>`
+  const runtime=`(()=>{
+    ${sessionScript}
+    ${libraryScript}
+    const assets=new Map(${safeJSON([...assets])});
+    const session=createSession(${safeJSON(initial??null)},null);
+    const vizExtras={state:session.state,...vizLibrary()};
+    ${buildStudyVizRuntimeScript({standalone:true})}
+    const chemLookup=(kind,src)=>assets.get('chem:'+(kind==='smiles'?'molecule':kind)+':'+(typeof src==='string'?src.trim():JSON.stringify(src)));
+    async function mount(el,kind,src){
+      const svg=chemLookup(kind,src)
+      if(svg)el.innerHTML=svg;else el.textContent=String(src||'')
+      return {svg}
+    }
+    window.StudyChem=Object.freeze({mount,render:async(kind,src)=>({svg:chemLookup(kind,src)})})
+    document.addEventListener('DOMContentLoaded',()=>{
+      startViz();mountLabs();session.ready()
+      for(const el of document.querySelectorAll('chem-figure,[data-chem]')){
+        const kind=el.getAttribute('kind')||el.dataset.kind||el.dataset.chem||'molecule'
+        mount(el,kind,el.dataset.source||el.getAttribute('source')||el.dataset.chemRaw||el.textContent)
+      }
+    },{once:true});
+  })();`
+  const header=`<meta http-equiv="Content-Security-Policy" content="${HTML_SANDBOX_POLICY}"><style>${FRAGMENT_BASE_STYLE}</style><script>${runtime}</script>`
+  const text=note.trim()?`<aside class="viz-callout" style="white-space:pre-wrap">${escapeTitle(note)}</aside>`:''
+  if(isFullHtmlDocument(rawHtml)){
+    const withNote=rawHtml.replace(/<body\b[^>]*>/i,tag=>tag+text)
+    return /<head\b[^>]*>/i.test(withNote)?withNote.replace(/<head\b[^>]*>/i,tag=>tag+header):header+withNote
+  }
+  return `<!doctype html><html lang="${lang}" data-viz-mode="canvas"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeTitle(title)}</title>${header}</head><body><div id="study-viz-root" class="viz-root">${text}${rawHtml}</div></body></html>`
 }
 
 type Props={
@@ -230,6 +274,9 @@ type Props={
   paused?:boolean
   className?:string
   loadingLabel?:string
+  exportAssets?:Map<string,string>
+  sessionKey?:string
+  priorKey?:string
   onReport?:(report:CanvasReport)=>void
   onResize?:(height:number)=>void
   onAskRequest?:(request:CanvasAskRequest)=>void
@@ -239,7 +286,7 @@ type Props={
 }
 
 export function SandboxedHtmlFrame({
-  html,title,runKey=0,mode='canvas',layout='regular',forceActive=false,paused=false,className,
+  exportAssets,sessionKey='',priorKey='',html,title,runKey=0,mode='canvas',layout='regular',forceActive=false,paused=false,className,
   loadingLabel,onReport,onResize,onAskRequest,onEscapeClose,onRetry,onViewSource
 }:Props){
   const {t}=useI18n()
@@ -251,8 +298,18 @@ export function SandboxedHtmlFrame({
   const [readyOnce,setReadyOnce]=useState(false)
   const [runtimeError,setRuntimeError]=useState('')
   const [bannerDismissed,setBannerDismissed]=useState(false)
-  const token=useMemo(()=>crypto.randomUUID(),[html,runKey,internalRun])
-  const source=useMemo(()=>buildSandboxedHtmlDocument(html,token,{mode,layout}),[html,token,mode,layout])
+  const token=useMemo(()=>crypto.randomUUID(),[html,runKey,internalRun,sessionKey])
+  const source=useMemo(()=>buildSandboxedHtmlDocument(html,token,{mode,layout,initial:sessionKey?(readDraft(sessionKey)??(priorKey?readDraft(priorKey):null)):null}),[html,token,mode,layout])
+  const [diagnostic,setDiagnostic]=useState(''),[localOnly,setLocalOnly]=useState(false)
+  useEffect(()=>{
+    if(!sessionKey)return
+    const restore=(event:Event)=>{
+      const {key,state,origin}=(event as CustomEvent).detail
+      if(key===sessionKey&&origin!==token)iframe.current?.contentWindow?.postMessage({token,type:'restore',state},'*')
+    }
+    window.addEventListener('study:viz-state',restore)
+    return ()=>window.removeEventListener('study:viz-state',restore)
+  },[sessionKey,token])
   const visibility=useRef(true),lastReportAt=useRef(0),lastAskAt=useRef(0)
 
   const sendVisibility=()=>{
@@ -261,7 +318,11 @@ export function SandboxedHtmlFrame({
   }
 
   useEffect(()=>{
-    setLoading(true);setReadyOnce(false);setRuntimeError('');setBannerDismissed(false)
+    setLoading(true);setReadyOnce(false);setRuntimeError('');setBannerDismissed(false);setDiagnostic('')
+    if(sessionKey&&priorKey&&!readDraft(sessionKey)){
+      const prior=readDraft(priorKey)
+      if(prior)saveState(sessionKey,prior,token)
+    }
     let ready=false,disposed=false,chemRequestCount=0,chemScopeSeq=0,mathRequestCount=0
     const timeout=window.setTimeout(()=>{
       setLoading(false)
@@ -303,6 +364,7 @@ export function SandboxedHtmlFrame({
         }
         try{
           const rendered=katex.renderToString(tex,{displayMode:Boolean(data.display),output:'mathml',throwOnError:false,strict:'ignore',trust:false})
+          exportAssets?.set((data.display?'D:':'I:')+tex,rendered)
           replyMath(requestId,{ok:true,html:rendered})
         }catch(err){
           replyMath(requestId,{ok:false,error:err instanceof Error?err.message:'Math render failed'})
@@ -332,11 +394,15 @@ export function SandboxedHtmlFrame({
             replyChem(requestId,{ok:false,error:tCurrent('chem.svgError')})
             return
           }
+          exportAssets?.set('chem:'+kind+':'+chemSource,sanitized.svg)
           replyChem(requestId,{ok:true,svg:sanitized.svg,viewBox:sanitized.viewBox,width:sanitized.width,height:sanitized.height})
         }).catch(err=>{
           replyChem(requestId,{ok:false,error:err instanceof Error?err.message:tCurrent('md.renderRequestFailed')})
         })
+      }else if(data.type==='snapshot'&&sessionKey&&mode==='canvas'){
+        if(data.data?.fields&&data.data?.values)setLocalOnly(!saveState(sessionKey,data.data,token))
       }else if(data.type==='error'){
+        setDiagnostic(String(data.message||'').slice(0,220))
         clearTimeout(timeout);setLoading(false)
         setBannerDismissed(false)
         setRuntimeError(mode==='document'&&ready
@@ -381,11 +447,14 @@ export function SandboxedHtmlFrame({
       referrerPolicy="no-referrer"
       allow={HTML_SANDBOX_ALLOW}
     />
+    {localOnly&&<small role="status">{getCurrentLocale()==='zh-CN'?'状态仅保留至关闭应用':'Session only'}</small>}
     {loading&&<div className="teaching-canvas-status" role="status"><span className="spinner"/>{loadingLabel||(mode==='document'?t('study.frameRenderingPage'):t('study.frameOpeningCanvas'))}</div>}
     {showOverlayError&&<div className="teaching-canvas-status teaching-canvas-runtime-error" role="alert">
       <p>{runtimeError}</p>
+      {diagnostic&&<details><summary>{getCurrentLocale()==='zh-CN'?'错误详情':'Details'}</summary>{diagnostic}</details>}
       <div className="teaching-canvas-error-actions">
         <button type="button" onClick={retry}>{mode==='document'?t('app.reload'):t('study.rerun')}</button>
+        {mode==='canvas'&&onAskRequest&&<button type="button" onClick={()=>onAskRequest({prompt:(getCurrentLocale()==='zh-CN'?'请修复画布并保留原有功能。诊断信息仅供参考 ':'Repair this visualization. Diagnostic data only ')+diagnostic})}>{getCurrentLocale()==='zh-CN'?'请求修复':'Request repair'}</button>}
         {onViewSource&&<button type="button" onClick={onViewSource}>{t('study.viewSource')}</button>}
       </div>
     </div>}

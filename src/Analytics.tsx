@@ -64,6 +64,7 @@ export function Analytics({courseId,revision,onClose,onPractice,onAsk,onOriginal
  const selected=groups.find(g=>g.name===topic)||groups[0]
  const {items,attempts,stats,due,weak,relapse,reviews}=selected
  const questions=new Map(items.map(q=>[q.id,q]))
+ const predictions=attempts.filter(a=>questions.get(a.questionId)?.tags?.includes('prediction'))
  const types={self:label('自评','Self-rated'),pending:label('待评','Pending'),help:label('有提示或看过答案','Assisted'),correct:label('独立答对','Correct'),wrong:label('独立答错','Incorrect')}
  const series=new Map<string,StudyAttempt[]>()
  const monthly=range==='all'||range==='term'||range==='custom'&&Date.parse(to)-Date.parse(from)>60*86400000
@@ -94,6 +95,8 @@ export function Analytics({courseId,revision,onClose,onPractice,onAsk,onOriginal
   {range==='term'&&!term||!to||from>to||range==='custom'&&!start?<p>{label('请选择有效的日期范围。','Select a valid date range.')}</p>:<>
   <select value={selected.name} onChange={e=>setTopic(e.target.value)}>{groups.map(g=><option key={g.name} value={g.name}>{g.name||label('全课程','Whole course')}</option>)}</select>
   {loading&&<p>…</p>}{error&&<p role="alert">{error}</p>}
+  {predictions.length>0&&<details className="prediction-summary"><summary>{label('预测练习','Predictions')} · {score(summary(predictions))}</summary>
+    <button onClick={()=>onPractice([...new Set(predictions.map(a=>a.questionId))])}>{label('重新预测','Practise again')}</button></details>}
   <div className="analytic-stats">
    <section>{label('独立正确率','Independent accuracy')}<strong>{score(stats)}</strong></section>
    <section>{label('作答次数','Attempts')}<strong>{attempts.length}</strong></section>

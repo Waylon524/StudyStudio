@@ -1,0 +1,57 @@
+.smart-block,.viz-note,.viz-versions,.canvas-reader{--viz-ink:#373630;--viz-teal:#306e61;--viz-bg:#f6f5f1;--viz-line:#e7e5dd}
+.smart-block{margin:12px 0 16px;color:var(--viz-ink);font-size:14px;min-width:0;container-type:inline-size;overflow-wrap:anywhere}
+.smart-block header,.viz-nav,.smart-block button,.smart-block nav,.viz-note,.viz-versions summary,.viz-versions button{display:flex;align-items:center;gap:6px}
+.smart-block header{min-height:32px;margin-bottom:7px}
+.smart-block header strong{flex:1}
+.smart-block button,.viz-note button,.viz-versions button,.viz-confirm{background:none;border:none;border-radius:7px;font:inherit;font-size:13px;color:var(--viz-teal);cursor:pointer;padding:5px 9px}
+.smart-block button:hover,.viz-note button:hover,.viz-versions button:hover,.viz-versions summary:hover{background:var(--viz-bg)}
+.smart-block button:disabled{opacity:.35;pointer-events:none}
+.smart-block nav{flex-wrap:wrap;margin-bottom:6px}
+.smart-block nav button[aria-pressed=true],.smart-block form button,.viz-note button:first-of-type{background:#e7f0ec;color:#225f50}
+.smart-diagram nav button:not(:last-child):after{content:'→';color:#938d84}
+.smart-timeline nav{gap:0;border-bottom:1px solid var(--viz-line)}
+.smart-timeline nav button{border-radius:5px 5px 0 0;border-bottom:2px solid transparent}
+.smart-timeline nav button[aria-pressed=true]{border-color:var(--viz-teal)}
+.smart-detail,.smart-columns>div{border:1px solid var(--viz-line);border-radius:12px;padding:12px 15px;min-width:0}
+.smart-block .smart-detail p,.smart-block .smart-columns p{font-size:14px;margin:4px 0;line-height:1.65}
+.smart-columns,.smart-block form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:10px}
+.smart-columns>div{background:#f5f8f6;border:0}
+.smart-columns>div:nth-child(even){background:#faf5ef}
+.smart-columns>div strong{color:#33685b}
+.smart-columns>div:nth-child(even) strong{color:#985532}
+.smart-block form input,.viz-note textarea{display:block;width:100%;font:inherit;font-size:14px;padding:7px;border:1px solid var(--viz-line);border-radius:7px;background:#fff}
+.smart-block form button{align-self:end;justify-content:center}
+.viz-nav{font-variant-numeric:tabular-nums;font-size:12px;color:#726f68}
+.smart-figure{position:relative;border-radius:10px;border:1px solid var(--viz-line);margin-bottom:6px}
+.smart-figure img{display:block;width:100%;border-radius:inherit;margin:0}
+.smart-block .smart-figure button{position:absolute;transform:translate(-50%,-50%);width:24px;height:24px;justify-content:center;border-radius:50%;background:#fff;color:#326456;box-shadow:0 2px 7px #0002;border:1px solid #428575}
+.smart-block .smart-figure button[aria-pressed=true]{color:white;background:#236956;outline:4px solid #66b6a548}
+.viz-versions{position:relative;line-height:1.3}
+.viz-versions summary{cursor:pointer;list-style:none;width:28px;height:28px;justify-content:center;border-radius:7px}
+.viz-versions summary::-webkit-details-marker{display:none}
+.viz-versions>div{position:absolute;top:32px;right:-76px;z-index:30;border:1px solid var(--viz-line);background:white;border-radius:12px;width:215px;max-height:240px;overflow:auto;padding:5px;box-shadow:0 6px 22px #362b221b;font-size:13px}
+.viz-versions button{width:100%;text-align:left}
+.viz-versions button span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.viz-note,.viz-confirm{padding:10px;flex-wrap:wrap}
+.viz-actions{display:flex;align-items:center;gap:2px;color:#6e665e}
+.viz-actions .doc-reader-pill-btn span{display:none}
+.viz-actions .doc-reader-pill-btn,.viz-actions .doc-reader-icon,.viz-more summary{display:grid;place-items:center;background:none;border:0;width:28px;min-width:28px;height:28px;min-height:0;padding:0;cursor:pointer;border-radius:7px;list-style:none}
+.viz-more{position:relative}
+.viz-more summary::-webkit-details-marker{display:none}
+.viz-more summary:hover,.viz-actions button:hover{background:#eceae5}
+.viz-more>div{position:absolute;z-index:20;top:34px;right:0;background:#fff;min-width:170px;padding:5px;border:1px solid #e7e4dd;border-radius:12px;box-shadow:0 8px 24px #2e27201f}
+.viz-more button{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;font:inherit;font-size:13px;text-align:left;white-space:nowrap;padding:8px;border-radius:7px;cursor:pointer;color:#504c44}
+.study-set .study-options.binary{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.study-set .study-is-correct .study-state-label,.study-set .study-is-incorrect .study-state-label{display:none}
+.viz-actions .viz-versions>div{right:-72px}
+.teaching-canvas .teaching-canvas-actions button span{display:none}
+.teaching-canvas .teaching-canvas-actions>button{width:28px;min-width:28px;height:28px;padding:0}
+.teaching-canvas .teaching-canvas-toolbar{min-height:34px;padding:3px 7px 3px 12px;background:#faf9f6}
+.study-set .study-question{padding:13px 15px;border-radius:12px;box-shadow:none;margin-block:10px}
+.study-set .study-options{gap:5px}
+.study-set .study-options button{padding-block:7px}
+.study-set .study-question-header{margin-bottom:6px}
+.study-set .study-explanation summary,.prediction-summary summary,.viz-prediction summary{cursor:pointer;color:#497166;font-size:13px}
+.study-set .study-explanation:not([open]){padding-block:3px;background:none}
+.study-set .study-callout{padding:10px 12px;margin-block:10px}
+.study-set .study-table th,.study-set .study-table td{padding:7px 10px}

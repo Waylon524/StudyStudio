@@ -96,7 +96,14 @@ p:last-child{margin-bottom:0}
 .viz-seg>button{border:0;border-radius:6px;background:transparent;color:var(--fg-muted);padding:4px 10px;min-height:27px;font-size:12px;font-weight:500;line-height:1.35;transition:background .12s,color .12s}
 .viz-seg>button:hover:not(:disabled){color:var(--fg)}
 .viz-seg>button.is-active,.viz-seg>button[aria-pressed="true"],.viz-seg>button[aria-selected="true"]{background:#fff;color:var(--fg);box-shadow:0 1px 2px rgba(28,24,18,.08)}
-.viz-range{width:100%;height:20px;margin:0;accent-color:var(--accent);cursor:pointer;background:transparent}
+.viz-range{appearance:none;width:100%;height:20px;margin:0;accent-color:var(--accent);cursor:pointer;background:transparent}
+.viz-range::-webkit-slider-runnable-track{height:4px;background:#e8e5df;border-radius:3px}
+.viz-range::-webkit-slider-thumb{appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:var(--viz-1);border:2px solid white;box-shadow:0 0 0 1px #296e6340,0 1px 3px #0002}
+[data-study-lab] .viz-grid{margin:10px 0 4px;gap:16px}
+[data-study-lab] .viz-subtitle{text-align:center;font-variant-numeric:tabular-nums;color:var(--viz-1)}
+[data-study-lab] .viz-field{min-width:0}
+[data-study-lab] .viz-field-header output{font-weight:550}
+[data-study-lab] .viz-btn[aria-pressed=true]{background:#e7f0ec;color:#225f50}
 .viz-select,.viz-input{width:100%;min-height:32px;padding:5px 9px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:#fff;color:var(--fg);font-size:12.5px}
 .viz-select:focus,.viz-input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .viz-check{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--fg);cursor:pointer;user-select:none}
@@ -838,8 +845,16 @@ export function buildStudyVizRuntimeScript({ standalone = false } = {}): string 
 
   ${standalone ? `
   function scheduleResize(){}
-  const renderMath=(el,tex)=>{if(el instanceof Element)el.textContent=String(tex||'');return Promise.resolve('');};
-  const hydrateMath=()=>{};
+  const renderMath=async(el,tex,opts)=>{
+    const src=String(tex||'').trim()
+    const display=opts?.display||el.hasAttribute('display')||el.dataset.display==='true'
+    const cached=typeof assets!=='undefined'&&assets.get((display?'D:':'I:')+src)
+    if(cached)el.innerHTML=cached;else el.textContent=src
+    return cached||''
+  }
+  const hydrateMath=(root=document)=>{
+    for(const el of root.querySelectorAll('tex-math,[data-tex]'))void renderMath(el,el.dataset.tex||el.getAttribute('tex')||el.textContent)
+  };
   const askFollowUp=()=>{};
   const reportState=()=>{};
   ` : `
@@ -954,6 +969,7 @@ export function buildStudyVizRuntimeScript({ standalone = false } = {}): string 
   `}
 
   window.StudyViz=Object.freeze({
+    ...(typeof vizExtras==='undefined'?{}:vizExtras),
     chart:createChart,
     icon:makeIconSvg,
     hydrateIcons,

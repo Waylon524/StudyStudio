@@ -457,7 +457,7 @@ export function restoreTurnMessages(thread,{isContinuationMessage}={}){
     const turnRenders=[];
     if(complete){
       for(const item of items){
-        if(item?.type!=='dynamicToolCall'||item.tool!=='study_render')continue;
+        if(item?.type!=='dynamicToolCall'||item.tool!=='study_render'||item.success===false||item.status==='failed')continue;
         try{
           const saved=thread.studyRenders?.[item.id];
           const args=typeof item.arguments==='string'?JSON.parse(item.arguments):item.arguments;

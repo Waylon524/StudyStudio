@@ -119,6 +119,7 @@ jobs:
             check-reading-position \
             check-study-reliability \
             check-studio-five \
+            check-studio-six \
             check-pdf-bookmarks
           do
             echo "Running scripts/${check}.mjs..."

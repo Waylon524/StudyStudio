@@ -52,6 +52,8 @@ export function SettingsGeneral({
  catalogModels,onRefreshModels,status,leftOpen,onToggleLeftOpen,onResetLayout,courses,info,conversationBusy
 }:Props){
  const {locale,setLocale,t}=useI18n()
+ const [visuals,setVisuals]=useState(()=>localStorage.getItem('study-studio:visuals')||'auto')
+ const zh=locale==='zh-CN'
  const [copiedPath,setCopiedPath]=useState(false)
  const [layoutResetDone,setLayoutResetDone]=useState(false)
  const [savingPreset,setSavingPreset]=useState(false)
@@ -185,6 +187,12 @@ export function SettingsGeneral({
     {savedLocale&&<span className="sg-saved-pill" role="status"><Check size={12}/>{t('sg.langSaved',{lang:LOCALE_META[savedLocale].nativeLabel})}</span>}
    </div>
    <div className="sg-card-list">
+    <div className="sg-row">
+     <div className="sg-row-info"><strong>{zh?'可视化回答':'Visual answers'}</strong></div>
+     <div className="sg-lang-pills" role="radiogroup" aria-label={zh?'可视化回答':'Visual answers'}>
+      {['simple','auto','rich'].map((v,i)=><button key={v} type="button" role="radio" aria-checked={visuals===v} className={'sg-lang-btn'+(visuals===v?' is-active':'')} onClick={()=>{localStorage.setItem('study-studio:visuals',v);setVisuals(v)}}>{(zh?['简洁','自动','增强']:['Simple','Auto','Rich'])[i]}</button>)}
+     </div>
+    </div>
     <div className="sg-row">
      <div className="sg-row-info">
       <strong>{t('sg.langLabel')}</strong>

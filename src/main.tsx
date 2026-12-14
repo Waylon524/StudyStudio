@@ -50,6 +50,8 @@ import './composer-overlay.css'
 import './liquid-glass.css'
 import './study-upgrades.css'
 import './reader-chrome.css'
+import {session as canvasSession} from './canvas-session'
+import type {CanvasRef} from './study-types'
 import {visualPages} from '../shared/visual-pages.mjs'
 import {Analytics} from './Analytics'
 import {ReadingTabs,ReadingStage,useReadingTabs} from './ReadingTabs'
@@ -562,6 +564,14 @@ function App(){
    }else if(method==='study/render'){
     const itemId=p.itemId||p.set?.id||crypto.randomUUID(),spec=p.spec||p.set
     if(spec){
+     const current=readingRef.current
+     if(current?.kind==='canvas'&&current.itemId&&Array.isArray(spec.blocks)){
+      const revised=spec.blocks.find((b:CanvasSpec&{type:string})=>b.type==='canvas'&&b.previous===current.itemId&&b.id===current.canvas.id)
+      if(revised){
+       const next:Reading={kind:'canvas',canvas:revised,threadId:id,itemId}
+       readingRef.current=next;setReading(next);tabs.update(next)
+      }
+     }
      turnRenders.current.set(itemId,{itemId,spec:normalizeRenderSpec(spec)})
      turnRendersSnapshot.current=[...turnRenders.current.values()]
      if(finalStream.current.items.size>0)paintFinalOutput()
@@ -651,7 +661,7 @@ function App(){
    await connect(value.threadId,!!threadResult.value.activeTurnId);refresh()
   }catch(e:any){if(seq===activation.current)setError(e.message)}finally{if(seq===activation.current)setLoadingCourse(false)}
  }
- async function sendText(text:string,attached:Attachment[]=[],action?:'continue',fromComposer=false,analysis?:object){
+ async function sendText(text:string,attached:Attachment[]=[],action?:'continue',fromComposer=false,analysis?:object,ref?:CanvasRef){
   const continuing=action==='continue'
   if((continuing?!messages.some(message=>message.role==='assistant'&&Boolean(message.text.trim()||message.renders?.length)):!text.trim()&&!attached.length)||busyRef.current||busy||uploading||loadingCourse||!status?.authenticated||!threadId||!model)return
   if(!turnModelAvailable){setError(tCurrent('composer.modelUnavailable'));return}
@@ -702,7 +712,7 @@ function App(){
   posting.current=true
   try{
    if(activeThread.current!==threadId||!events.current||events.current.readyState===2)await connect(threadId)
-   const value=await api('/turn',{threadId,analysis,branch:branch?.id,references:fromComposer?included:[],requestId:optimisticId||undefined,text:text.trim(),attachmentIds:attached.map(a=>a.id),...(action?{action}:{}),mode:studyMode,model:turnModel,effort,fastMode,reader,...(activeDocument?{activeDocument}:{})})
+   const value=await api('/turn',{threadId,canvasRef:ref||(readingAtSend?.kind==='canvas'&&(readerVisible||text.includes(readingAtSend.canvas.title))?canvasSession(courseId,readingAtSend.threadId,readingAtSend.itemId,readingAtSend.canvas).ref():undefined),visualStyle:localStorage.getItem('study-studio:visuals'),analysis,branch:branch?.id,references:fromComposer?included:[],requestId:optimisticId||undefined,text:text.trim(),attachmentIds:attached.map(a=>a.id),...(action?{action}:{}),mode:studyMode,model:turnModel,effort,fastMode,reader,...(activeDocument?{activeDocument}:{})})
    if(activeCourse.current!==courseId)return
    if(fromComposer){setIncluded([]);setVisual(null)}
    setDirectory(null)
@@ -799,7 +809,7 @@ function App(){
   void upload(files,'conversation')
  }
  function chooseFiles(target:UploadTarget='conversation'){uploadTarget.current=target;fileInput.current?.click()}
- const askAgent=useEventCallback((text:string)=>{if(innerWidth<1000)setLeftOpen(false);if(innerWidth<900)setReaderVisible(false);void sendText(text,[])})
+ const askAgent=useEventCallback((text:string,ref?:CanvasRef)=>{if(innerWidth<1000)setLeftOpen(false);if(innerWidth<900)setReaderVisible(false);void sendText(text,[],undefined,false,undefined,ref)})
  const pendingPage=useRef<{timer:number;save:()=>void}|null>(null)
  function flushPage(){
   const pending=pendingPage.current
@@ -1198,7 +1208,8 @@ function App(){
       {visual!==null&&reading?.kind==='pdf'&&<div className="visual-controls study-inline-tools">
        <label>{zh?'随问题附上 PDF 页图':'Attach PDF pages'} <input maxLength={120} value={visual} placeholder="2, 4-6" onChange={e=>setVisual(e.target.value)}/></label>
        <small>{zh?'最多 6 页':'Up to 6 pages'}</small>
-       <button onClick={()=>setVisual(String(reading.page))}>{zh?'当前页':'Current'}</button>
+       <button type="button" onClick={()=>{setVisual(String(reading.page));setInput(s=>s.trim()|| (zh?'@可视化 请在当前 PDF 原图上添加交互热点，逐步讲解重点，并让我自测。':'@Visualize Annotate the current PDF image with interactive hotspots for a guided self-test.'));composerInput.current?.focus()}}>{zh?'热点讲解':'Hotspots'}</button>
+       <button type="button" onClick={()=>setVisual(String(reading.page))}>{zh?'当前页':'Current'}</button>
        <button title={zh?'取消识图':'Cancel'} onClick={()=>setVisual(null)}>×</button>
       </div>}
       {pdfSelection&&<div className="pending-attachments">
@@ -1223,15 +1234,15 @@ function App(){
         onBlur={()=>{composerComposition.current.active=false}}
         onKeyDown={handleComposerKeyDown}
        />
-       <div className="composer-footer"><div className="composer-options">{courseSources.length>0&&<label className="reference-picker">@<select title={zh?'指定参考资料':'Reference materials'} value="" disabled={included.length>=8} onChange={e=>{const id=e.target.value;if(id)setIncluded(old=>[...new Set([...old,id])])}}><option value="">{zh?'指定参考资料':'Reference materials'}</option>{courseSources.map(s=><option key={s.id} value={s.id} disabled={included.includes(s.id)}>{s.name}</option>)}</select></label>}<button type="button" className="attach-button icon-button" aria-label={t('composer.attach')} title={t('composer.attach')} onClick={()=>chooseFiles('conversation')} disabled={busy||uploading||loadingCourse}><Paperclip size={18}/></button><div className="study-mode-switcher" role="radiogroup" aria-label={t('mode.aria')}>{(['explain','review'] as const).map(m=><button key={m} type="button" role="radio" aria-checked={studyMode===m} title={t(`mode.${m}Desc`)} onClick={()=>void changeStudyMode(m)} disabled={busy||loadingCourse}>{t(`mode.${m}`)}</button>)}</div><EffortToggle value={preset} configs={presetConfigs} fastMode={fastMode} onChange={value=>{setPreset(value);setError('')}} disabled={busy||loadingCourse||!model}/>{uploading&&<span className="uploading-label">{t('app.adding')}</span>}</div><button type="button" className="continue-button" onClick={()=>void sendText('',[],'continue')} disabled={busy||!messages.some(message=>message.role==='assistant'&&message.text.trim())||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}>{t('composer.continue')}</button>{busy?<button type="button" className="send-button stop" aria-label={t('composer.stop')} onClick={stop} disabled={!turnId}><Square size={16}/></button>:<button className="send-button" type="submit" aria-label={t('composer.send')} disabled={(!input.trim()&&!pendingFiles.length)||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}><ArrowUp size={19}/></button>}</div></form>
+       <div className="composer-footer"><div className="composer-options"><label className="reference-picker">@<select title={zh?'可视化与资料':'Visualize and sources'} value="" onChange={e=>{const id=e.target.value;if(id==='@viz'){setInput(s=>/^@(可视化|visualize)/i.test(s)?s:(zh?'@可视化 ':'@Visualize ')+s);composerInput.current?.focus();return}if(id)setIncluded(old=>[...new Set([...old,id])])}}><option value="">{zh?'指定参考资料':'Reference materials'}</option><option value="@viz">{zh?'@可视化':'@Visualize'}</option>{courseSources.map(s=><option key={s.id} value={s.id} disabled={included.length>=8||included.includes(s.id)}>{s.name}</option>)}</select></label><button type="button" className="attach-button icon-button" aria-label={t('composer.attach')} title={t('composer.attach')} onClick={()=>chooseFiles('conversation')} disabled={busy||uploading||loadingCourse}><Paperclip size={18}/></button><div className="study-mode-switcher" role="radiogroup" aria-label={t('mode.aria')}>{(['explain','review'] as const).map(m=><button key={m} type="button" role="radio" aria-checked={studyMode===m} title={t(`mode.${m}Desc`)} onClick={()=>void changeStudyMode(m)} disabled={busy||loadingCourse}>{t(`mode.${m}`)}</button>)}</div><EffortToggle value={preset} configs={presetConfigs} fastMode={fastMode} onChange={value=>{setPreset(value);setError('')}} disabled={busy||loadingCourse||!model}/>{uploading&&<span className="uploading-label">{t('app.adding')}</span>}</div><button type="button" className="continue-button" onClick={()=>void sendText('',[],'continue')} disabled={busy||!messages.some(message=>message.role==='assistant'&&message.text.trim())||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}>{t('composer.continue')}</button>{busy?<button type="button" className="send-button stop" aria-label={t('composer.stop')} onClick={stop} disabled={!turnId}><Square size={16}/></button>:<button className="send-button" type="submit" aria-label={t('composer.send')} disabled={(!input.trim()&&!pendingFiles.length)||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}><ArrowUp size={19}/></button>}</div></form>
      </div></div>
     </section>
    </main>
   </div>
   <AnimatedSidebar open={Boolean(reading&&readerVisible)} width={actualPdfWidth+5} side="right" keepMounted={Boolean(reading)} frameRef={rightFrameRef}>{reading&&<><div className="studio-resizer right" role="separator" aria-label={t('topbar.resizeRight')} aria-orientation="vertical" aria-valuemin={360} aria-valuemax={Math.max(360,screenWidth-340)} aria-valuenow={actualPdfWidth} tabIndex={0} onPointerDown={e=>resizeStart(e,'right')} onPointerMove={resizeMove} onPointerUp={resizeEnd} onPointerCancel={resizeEnd} onKeyDown={e=>resizeKey(e,'right')} onDoubleClick={()=>setPdfWidth(600)}/><aside ref={rightPaneRef} className="studio-pdf" style={{width:actualPdfWidth}} data-drop-zone="conversation">
     <ReadingTabs tabs={tabs}>
+     {(reading.kind==='pdf'||reading.kind==='canvas')&&<div className="reader-tools" ref={setReaderTools}/>}
      {reading.kind==='pdf'&&<>
-      <div className="reader-tools" ref={setReaderTools}/>
       <button type="button" aria-pressed={visual!==null} className="page-visual" title={zh?'识图':'Vision'} aria-label={zh?'识图':'Vision'} onClick={()=>setVisual(visual===null?String(reading.page):null)}><ScanEye size={16}/><span>{zh?'识图':'Vision'}</span></button>
      </>}
     </ReadingTabs>
@@ -1244,7 +1255,7 @@ function App(){
     :reading.kind==='image'||reading.kind==='spreadsheet'?<MediaReader key={courseId+':'+reading.kind+':'+reading.source.id} kind={reading.kind} courseId={courseId} source={reading.source} onClose={onCloseReader} onAskAboutDocument={askAboutDocument}/>
     :reading.kind==='analytics'?<Analytics courseId={courseId} revision={learningRevision} onClose={onCloseReader} onPractice={questionIds=>tabs.open({kind:'practice',mode:'all',questionIds})} ready={!!status?.authenticated&&!busy&&!!threadId&&turnModelAvailable} onAsk={(prompt,facts)=>{if(innerWidth<900)setReaderVisible(false);void sendText(prompt,[],undefined,false,facts)}} onOriginal={showOriginal} render={renderMarkdown}/>
     :reading.kind==='practice'?<PracticeDeckReader questionIds={reading.questionIds} workspaceKey={tabs.active} key={courseId+':deck:'+reading.mode+':'+(reading.unit||'')} courseId={courseId} courseName={currentCourseName} threadId={threadId} initialMode={reading.mode} initialUnit={reading.unit} revision={learningRevision} onAskAgent={askAgent} onClose={onCloseReader} onLearningChange={refreshLearning} renderMarkdown={renderMarkdown}/>
-    :<HtmlReader key={courseId+':canvas:'+reading.canvas.id+':'+(reading.itemId||'')} kind="canvas" canvas={reading.canvas} saved={Boolean(reading.savedCanvas)} onSave={reading.threadId&&reading.itemId?saveActiveCanvas:undefined} onReport={reading.savedCanvas?reportActiveCanvas:undefined} visible={readerVisible} onClose={onCloseReader} onAskAboutCanvas={askAboutCanvas}/>}
+    :<HtmlReader key={courseId+':canvas:'+reading.canvas.id+':'+(reading.itemId||'')} kind="canvas" toolsHost={readerTools} courseId={courseId} threadId={reading.threadId} itemId={reading.itemId} onAsk={askAgent} onVersion={(canvas,threadId,itemId)=>openCanvasInReader(canvas,{threadId,itemId})} canvas={reading.canvas} saved={Boolean(reading.savedCanvas)} onSave={reading.threadId&&reading.itemId?saveActiveCanvas:undefined} onReport={reading.savedCanvas?reportActiveCanvas:undefined} visible={readerVisible} onClose={onCloseReader} onAskAboutCanvas={askAboutCanvas}/>}
     </ReadingStage>
     {draggingFiles&&<div className={'zone-drop-overlay is-reader'+(activeDropZone==='conversation'?' is-active':'')} aria-hidden="true"><div className="zone-drop-card"><MessageSquarePlus size={24}/><strong>{t('drop.chatTitle')}</strong><span>{t('drop.chatDesc')}</span></div></div>}
    </aside></>}</AnimatedSidebar>

@@ -9,6 +9,8 @@ import './teaching-canvas.css'
 export {buildCanvasDocument}
 
 type Props={
+  sessionKey?:string
+  priorKey?:string
   canvas:CanvasSpec
   layout?:'regular'|'wide'
   onSave?:()=>Promise<void>
@@ -18,7 +20,7 @@ type Props={
   onOpenInReader?:()=>void
 }
 
-export function TeachingCanvas({canvas,layout,onSave,saved=false,onReport,onAskAgent,onOpenInReader}:Props){
+export function TeachingCanvas({sessionKey,priorKey,canvas,layout,onSave,saved=false,onReport,onAskAgent,onOpenInReader}:Props){
   const {t}=useI18n()
   const expandButton=useRef<HTMLButtonElement>(null),shell=useRef<HTMLDivElement>(null),container=useRef<HTMLElement>(null)
   const [run,setRun]=useState(0),[expanded,setExpanded]=useState(false),[saving,setSaving]=useState(false),[localSaved,setLocalSaved]=useState(saved)
@@ -70,12 +72,13 @@ export function TeachingCanvas({canvas,layout,onSave,saved=false,onReport,onAskA
     <div className={'teaching-canvas-shell'+(expanded?' is-expanded':'')} ref={shell} role={expanded?'dialog':undefined} aria-modal={expanded||undefined} aria-label={expanded?canvas.title:undefined}>
       {expanded&&<span tabIndex={0} className="sr-only" onFocus={()=>focusEdge(true)}/>}
       <header className="teaching-canvas-toolbar"><strong title={canvas.title}>{canvas.title}</strong><div className="teaching-canvas-actions">
-        {(onSave||localSaved)&&<button type="button" className="teaching-canvas-save" onClick={()=>void save()} disabled={localSaved||saving} aria-label={localSaved?t('study.canvasSavedAria'):saving?t('study.canvasSavingAria'):t('study.saveToPractice')}>{localSaved?<Check size={14}/>:<Bookmark size={14}/>}<span>{localSaved?t('app.saved'):saving?t('app.saving'):t('study.saveToPractice')}</span></button>}
+        {(onSave||localSaved)&&<button type="button" className="teaching-canvas-save" title={localSaved?t('study.canvasSavedAria'):t('study.saveToPractice')} onClick={()=>void save()} disabled={localSaved||saving} aria-label={localSaved?t('study.canvasSavedAria'):saving?t('study.canvasSavingAria'):t('study.saveToPractice')}>{localSaved?<Check size={14}/>:<Bookmark size={14}/>}<span>{localSaved?t('app.saved'):saving?t('app.saving'):t('study.saveToPractice')}</span></button>}
         {onOpenInReader&&<button type="button" className="teaching-canvas-reader-btn" onClick={openInReader} aria-label={t('study.openInRightReaderTitle')} title={t('study.openInRightReaderTitle')}><PanelRight size={14}/><span>{t('study.openInRightReader')}</span></button>}
         <button type="button" className="teaching-canvas-icon" onClick={()=>setRun(value=>value+1)} aria-label={t('study.rerunAnimation')} title={t('study.rerun')}><RotateCcw size={14}/></button>
         <button type="button" ref={expandButton} className="teaching-canvas-icon" onClick={toggleExpanded} aria-label={expanded?t('study.collapseCanvas'):t('study.expandCanvas')} title={expanded?t('study.collapseCanvas'):t('study.expandCanvas')}>{expanded?<Minimize2 size={14}/>:<Maximize2 size={14}/>}</button>
       </div></header>
       <SandboxedHtmlFrame
+        sessionKey={sessionKey} priorKey={priorKey}
         html={canvas.html}
         title={canvas.title}
         runKey={run}

@@ -1,12 +1,14 @@
 import React, { createContext, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Check, ChevronDown, ChevronRight, CircleHelp, RotateCcw, Eye, Layers, ImagePlus, X } from 'lucide-react'
 import type { CanvasSpec, SavedCanvas, LearningData, StudyAnswer, StudyAnswerImage, StudyAttempt, StudyContextValue, StudyQuestion, StudySpec, StudyType, UIBlock } from './study-types'
+import {session} from './canvas-session'
 import {TeachingCanvas} from './TeachingCanvas'
 import {validateCanvasSpec} from '../shared/canvas-schema.mjs'
 import {trackStudySubmission} from './study-submissions'
 import {createLearningEntry,learningIndex,indexedLatestAttempt,registeredStudySet,canvasKey} from './course-learning-store'
 import {tCurrent,useI18n} from './i18n'
 import './study.css'
+import {InteractiveBlock,interactiveTypes} from './InteractiveBlock'
 
 const Context = createContext<StudyContextValue>({})
 export function StudyProvider({ value, children }: { value: StudyContextValue; children: React.ReactNode }) { return <Context.Provider value={value}>{children}</Context.Provider> }
@@ -104,18 +106,19 @@ export function CanvasCard({canvas,savedCanvas,layout}:{canvas:CanvasSpec;savedC
     if(!saved||!context.courseId)return
     void studyApi('/courses/'+encodeURIComponent(context.courseId)+'/canvas/activity',{canvasId:saved.id,kind:'reported_interaction',...value}).catch(()=>{})
   }
-  return <TeachingCanvas canvas={canvas} layout={layout||canvas.layout} saved={Boolean(saved)} onSave={context.courseId&&context.threadId&&context.itemId?save:undefined} onReport={report} onAskAgent={context.onAskAgent} onOpenInReader={context.onOpenCanvas?()=>context.onOpenCanvas!(canvas,{savedCanvas:saved||undefined,threadId:context.threadId||undefined,itemId:context.itemId}):undefined}/>
+  const link=session(context.courseId,context.threadId,context.itemId,canvas)
+  return <TeachingCanvas sessionKey={link.key} priorKey={link.prior} canvas={canvas} layout={layout||canvas.layout} saved={Boolean(saved)} onSave={context.courseId&&context.threadId&&context.itemId?save:undefined} onReport={report} onAskAgent={context.onAskAgent?text=>context.onAskAgent!(text,link.ref()):undefined} onOpenInReader={context.onOpenCanvas?()=>context.onOpenCanvas!(canvas,{savedCanvas:saved||undefined,threadId:context.threadId||undefined,itemId:context.itemId}):undefined}/>
 }
 function CanvasBlock({block,disabled,layout}:{block:UIBlock;disabled:boolean;layout?:'regular'|'wide'}){
   const {t}=useI18n()
   if(disabled)return <div className="study-component-loading"><span className="spinner"/>{t('study.canvasLoading')}</div>
-  try{return <CanvasCard canvas={validateCanvasSpec(block)} layout={layout||block.layout}/>}
+  try{return <CanvasCard canvas={{...validateCanvasSpec(block),previous:(block as CanvasSpec).previous,family:(block as CanvasSpec).family}} layout={layout||block.layout}/>}
   catch{return <p className="study-component-error" role="alert">{t('study.canvasInvalid')}</p>}
 }
 import {readDraft,writeDraft} from './drafts'
-type QuestionCardProps={reviewId?:string;question:StudyQuestion;number?:number;disabled?:boolean;latestAttempt?:StudyAttempt|null;renderMarkdown?:(text:string)=>React.ReactNode;onSaved?:()=>void;onAskAgent?:(text:string)=>void}
+type QuestionCardProps={prediction?:boolean;reviewId?:string;question:StudyQuestion;number?:number;disabled?:boolean;latestAttempt?:StudyAttempt|null;renderMarkdown?:(text:string)=>React.ReactNode;onSaved?:()=>void;onAskAgent?:(text:string)=>void}
 export const QuestionCard=memo(function QuestionCard(props:QuestionCardProps){const context=useStudyContext();return <QuestionCardBody key={(props.reviewId||'')+':'+(context.courseId||'')+':'+(props.question.id||props.question.prompt)+':'+(props.question.version||1)} {...props}/>})
-function QuestionCardBody({question,reviewId:deckReviewId,number,disabled=false,latestAttempt,renderMarkdown,onSaved}:QuestionCardProps) {
+function QuestionCardBody({question,prediction,reviewId:deckReviewId,number,disabled=false,latestAttempt,renderMarkdown,onSaved}:QuestionCardProps) {
   const {locale,t,questionTypeLabel,formatDateTime}=useI18n()
   const context=useStudyContext(),q=question
   const render=renderMarkdown||context.renderMarkdown||((text:string)=><span style={{whiteSpace:'pre-wrap'}}>{text}</span>)
@@ -205,13 +208,14 @@ function QuestionCardBody({question,reviewId:deckReviewId,number,disabled=false,
   function retryQuestion(){setLocalAttempt(null);setRetry(true);setAnswer(q.multiple?[]:'');clearImages();setError('');setReveal(false);submissionRef.current=null;if(revealVisible)setEverRevealed(true)}
   const hasInput=typeof answer==='boolean'||(Array.isArray(answer)?answer.length>0:answer.trim().length>0)||(q.type==='short_answer'&&imageDrafts.some(image=>image.status==='ready'))
   const feedback=feedbackText(attempt)
+  const picked=q.type==='choice'||q.type==='true_false'
   return <section className={'study-question '+(attempt?.grade?.correct===true?'study-is-correct':attempt?.grade?.correct===false?'study-is-incorrect':'')} data-study-question={q.id||undefined}>
-    <div className="study-question-header"><span>{number?number+'. ':''}{types.has(q.type)?questionTypeLabel(q.type):t('study.componentDefault')}{q.type==='choice'&&q.multiple?t('practice.multipleTag'):''}</span><div className="study-question-tools">{disabled?<span className="study-live-label">{t('study.generating')}</span>:attempt?<span className="study-state-label">{attempt.grade?.status==='pending_feedback'&&!feedback?t('practice.status.pending'):attempt.grade?.status==='self_assessed'?t('practice.status.selfAssessed'):feedback?t('practice.status.feedback'):t('practice.status.answered')}</span>:null}{attempt&&q.type!=='flashcard'&&<button type="button" className="study-text-button study-retry" disabled={locked} onClick={retryQuestion}><RotateCcw size={13}/>{t('study.retryQuestion')}</button>}</div></div>
+    <div className="study-question-header"><span>{number?number+'. ':''}{prediction||q.tags?.includes('prediction')?(locale==='zh-CN'?'先预测':'Predict'):types.has(q.type)?questionTypeLabel(q.type):t('study.componentDefault')}{q.type==='choice'&&q.multiple?t('practice.multipleTag'):''}</span><div className="study-question-tools">{disabled?<span className="study-live-label">{t('study.generating')}</span>:attempt?<span className="study-state-label">{attempt.grade?.status==='pending_feedback'&&!feedback?t('practice.status.pending'):attempt.grade?.status==='self_assessed'?t('practice.status.selfAssessed'):feedback?t('practice.status.feedback'):t('practice.status.answered')}</span>:null}{attempt&&q.type!=='flashcard'&&<button type="button" className="study-text-button study-retry" disabled={locked} onClick={retryQuestion}><RotateCcw size={13}/>{t('study.retryQuestion')}</button>}</div></div>
     <div className="study-prompt">{render(q.prompt)}</div>
     {q.type==='flashcard'?<div className="study-flashcard">
       {revealVisible?<><div className="study-flash-answer">{render(formatAns(q.answer)||q.explanation||t('study.flashcardNoBack'))}</div>{q.explanation&&q.answer&&<div className="study-explanation">{render(q.explanation)}</div>}<div className="flash-ratings" role="group" aria-label={t('study.flashcardRatingAria')}>{[{id:'again',label:t('study.flash.again')},{id:'hard',label:t('study.flash.hard')},{id:'good',label:t('study.flash.good')},{id:'easy',label:t('study.flash.easy')}].map(r=><button key={r.id} disabled={locked||!!currentLocal} className={currentLocal?.answer===r.id?'selected':''} onClick={()=>submit(r.id)}>{r.label}</button>)}</div><p className="study-footnote">{t('study.flashcardFootnote')}</p></>:<button className="study-flip" disabled={locked} onClick={showAnswer}><Layers size={17}/>{t('study.flipAnswer')}</button>}
     </div>:<>
-      {q.type==='true_false'&&<div className="study-options" role="radiogroup" aria-label={t('study.tfAria')}>{[{value:true,label:t('study.true')},{value:false,label:t('study.false')}].map(option=><button key={String(option.value)} type="button" role="radio" aria-checked={displayAnswer===option.value} disabled={locked||Boolean(attempt)} onClick={()=>setAnswer(option.value)} className={displayAnswer===option.value?'selected':''}><span className="choice-indicator">{displayAnswer===option.value&&<span/>}</span>{option.label}</button>)}</div>}
+      {q.type==='true_false'&&<div className="study-options binary" role="radiogroup" aria-label={t('study.tfAria')}>{[{value:true,label:t('study.true')},{value:false,label:t('study.false')}].map(option=><button key={String(option.value)} type="button" role="radio" aria-checked={displayAnswer===option.value} disabled={locked||Boolean(attempt)} onClick={()=>setAnswer(option.value)} className={displayAnswer===option.value?'selected':''}><span className="choice-indicator">{displayAnswer===option.value&&<span/>}</span>{option.label}</button>)}</div>}
       {q.type==='choice'&&<div className="study-options" role={q.multiple?'group':'radiogroup'} aria-label={t('study.choiceAria')}>{(q.options||[]).map(option=>{const selected=Array.isArray(displayAnswer)?displayAnswer.includes(option.id):displayAnswer===option.id;return <button key={option.id} type="button" role={q.multiple?'checkbox':'radio'} aria-checked={selected} disabled={locked||Boolean(attempt)} onClick={()=>setAnswer(q.multiple?(Array.isArray(answer)?selected?answer.filter(a=>a!==option.id):[...answer,option.id]:[option.id]):option.id)} className={selected?'selected':''}><span className={'choice-indicator '+(q.multiple?'square':'')}>{selected&&(q.multiple?<Check size={12}/>:<span/>)}</span><span className="study-option-id">{option.id.toUpperCase()}</span><span className="study-option-body">{render(option.text)}</span></button>})}</div>}
       {q.type==='fill_blank'&&<input className="study-answer-input" aria-label={t('study.fillBlankAria')} placeholder={t('study.fillBlankPlaceholder')} value={typeof displayAnswer==='string'?displayAnswer:''} onChange={event=>setAnswer(event.target.value)} disabled={locked||Boolean(attempt)} onKeyDown={event=>{if(event.key==='Enter'&&hasInput)submit()}}/>}
       {q.type==='short_answer'&&<div data-study-answer-input className={'study-short-answer'+(draggingImages?' is-dragging':'')} onDragEnter={event=>{if(!locked&&!attempt&&event.dataTransfer.types.includes('Files')){event.preventDefault();event.stopPropagation();setDraggingImages(true)}}} onDragOver={event=>{if(!locked&&!attempt&&event.dataTransfer.types.includes('Files')){event.preventDefault();event.stopPropagation();setDraggingImages(true)}}} onDragLeave={event=>{if(!(event.relatedTarget instanceof Node)||!event.currentTarget.contains(event.relatedTarget))setDraggingImages(false)}} onDrop={event=>{if(locked||attempt)return;event.preventDefault();event.stopPropagation();setDraggingImages(false);addImageFiles(Array.from(event.dataTransfer.files))}}>
@@ -220,10 +224,11 @@ function QuestionCardBody({question,reviewId:deckReviewId,number,disabled=false,
       </div>}
       {!attempt?<div className="study-actions"><button className="study-submit" disabled={locked||!hasInput||imageBusy||imageFailed} onClick={()=>submit()}>{saving?t('study.savingAnswer'):t('study.submitAnswer')}</button>{q.type==='short_answer'&&(q.answer||q.explanation)&&<button className="study-text-button" disabled={locked} onClick={showAnswer}><Eye size={14}/>{t('study.viewReference')}</button>}</div>:<div className="study-result">
         <div className={'study-grade '+(attempt.grade?.correct===true?'correct':attempt.grade?.correct===false?'incorrect':'pending')}><span>{attempt.grade?.correct===true?t('study.gradeCorrect'):attempt.grade?.correct===false?t('study.gradeIncorrect'):feedback?t('study.gradeFeedback'):t('study.gradePending')}</span>{(attempt.revealed||attempt.hintUsed)&&<small>{t('study.hintOrRevealUsed')}</small>}</div>
-        <div className="study-your-answer"><span>{t('study.yourAnswer',{answer:''})}</span><div className="study-your-answer-body">{formatAns(attempt.answer)?render(formatAns(attempt.answer)):(attempt.images?.length?t('study.imageAnswer'):'')}</div></div>
+        {!picked&&<div className="study-your-answer"><span>{t('study.yourAnswer',{answer:''})}</span><div className="study-your-answer-body">{formatAns(attempt.answer)?render(formatAns(attempt.answer)):(attempt.images?.length?t('study.imageAnswer'):'')}</div></div>}
         {q.type==='short_answer'&&attempt.images?.length?<AnswerImageGallery images={attempt.images}/>:null}
-        {revealVisible&&q.answer!==undefined&&<div className="study-reference"><span>{t('study.referenceAnswer')}</span>{render(formatAns(q.answer))}</div>}
-        {revealVisible&&q.explanation&&<div className="study-explanation">{render(q.explanation)}</div>}
+        {revealVisible&&q.answer!==undefined&&!(picked&&attempt.grade?.correct===true)&&<div className="study-reference"><span>{t('study.referenceAnswer')}</span>{render(formatAns(q.answer))}</div>}
+        {revealVisible&&q.explanation&&<details className="study-explanation" open={Boolean(prediction||attempt?.grade?.correct===false)}><summary>{locale==='zh-CN'?'解析':'Explanation'}</summary>{render(q.explanation)}</details>}
+        {revealVisible&&q.revealKind&&/^(kinetics|wave|normal|quadratic|surface|network|stereo|genetics|titration|linear)$/.test(q.revealKind)&&<details className="viz-prediction"><summary>{locale==='zh-CN'?'动手验证':'Explore the result'}</summary><TeachingCanvas sessionKey={session(context.courseId,q.threadId,q.itemId,{id:'verify-'+q.id,title:'',html:''}).key} canvas={{id:'verify-'+q.id,title:q.knowledgePoint||q.revealKind,html:'<div data-study-lab="'+q.revealKind+'"></div>'}}/></details>}
         {feedback&&<div className="study-feedback">{render(feedback)}</div>}
       </div>}
       {!attempt&&revealVisible&&<div className="study-reference"><span>{t('study.referenceAnswer')}</span>{render(formatAns(q.answer)||q.explanation||t('study.noReference'))}</div>}
@@ -351,8 +356,9 @@ function GenericBlock({block,resolveQuestion,disabled,depth=0,layout}:{block:UIB
   const context=useStudyContext(),[tab,setTab]=useState(0)
   const render=context.renderMarkdown||((text:string)=><span>{text}</span>)
   if(!block||typeof block!=='object'||depth>5)return null
+  if(interactiveTypes.has(block.type))return <InteractiveBlock block={block} context={context} disabled={disabled}/>
   if(block.type==='canvas')return <CanvasBlock block={block} disabled={disabled} layout={layout}/>
-  if(block.type==='question'&&block.question&&types.has(block.question.type))return <QuestionCard question={resolveQuestion(block.question)} disabled={disabled}/>
+  if(block.type==='question'&&block.question&&types.has(block.question.type))return <QuestionCard question={resolveQuestion(block.question)} disabled={disabled} prediction={block.prediction}/>
   if(block.type==='markdown'||block.type==='text')return <div className="study-ui-markdown">{render(String(block.text||block.content||''))}</div>
   if(block.type==='callout')return <aside className={'study-callout '+(block.tone==='warning'?'warning':'')}><CircleHelp size={17}/><div>{block.title&&<strong>{block.title}</strong>}{render(String(block.text||''))}</div></aside>
   if(block.type==='table'&&Array.isArray(block.columns)&&Array.isArray(block.rows))return <div className="study-table"><table><thead><tr>{block.columns.slice(0,12).map((column,i)=><th key={i}>{column}</th>)}</tr></thead><tbody>{block.rows.slice(0,100).map((row,i)=><tr key={i}>{Array.isArray(row)&&row.slice(0,12).map((cell,j)=><td key={j}>{render(String(cell??''))}</td>)}</tr>)}</tbody></table></div>

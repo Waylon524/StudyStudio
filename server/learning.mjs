@@ -884,7 +884,8 @@ export class LearningStore {
     if(!source)throw Error('文件已写入但索引读取失败。');
     return {action,source,sourceId:source.id,name:source.name,relativePath:source.relativePath,folder:source.folder,size:source.size,mime:source.mime,citation:`[${source.name}](study-source:${source.id})`};
   }
-  async saveUserNote(course,{title,content,folder='笔记'}) {
+  async saveUserNote(course,{title,content,folder='笔记'},{interactive=false}={}) {
+    const suffix=interactive?'.html':'.md';
     if(typeof content!=='string'||!content.trim())throw Object.assign(Error('笔记内容不能为空。'),{status:400});
     const bytes=Buffer.from(content,'utf8');
     if(bytes.length>MAX_AGENT_FILE_BYTES)throw Object.assign(Error('笔记内容超过 500 KB 上限。'),{status:400});
@@ -900,7 +901,7 @@ export class LearningStore {
       s.sourceIndex ||= [];
       let relativePath,target;
       for(let n=1;n<10000;n++){
-        const filename=n===1?`${cleanTitle}.md`:`${cleanTitle} (${n}).md`;
+        const filename=n===1?cleanTitle+suffix:`${cleanTitle} (${n})${suffix}`;
         relativePath=targetFolder?`${targetFolder}/${filename}`:filename;
         if(internalFilesLower.has(relativePath.toLowerCase()))continue;
         target=await this.safePath(course,relativePath);

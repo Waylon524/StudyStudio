@@ -14,7 +14,7 @@ type Props={
   courseId:string
   threadId:string|null
   onLearningChange:()=>void
-  onAskAgent:(text:string)=>void
+  onAskAgent:NonNullable<StudyContextValue['onAskAgent']>
   onOpenSource:(id:string,page?:number)=>void
   onBranch?:(message:ConversationMessage)=>void
   onStar?:(message:ConversationMessage)=>void
@@ -95,7 +95,7 @@ const Message=memo(function Message({
   const [savingNote,setSavingNote]=useState(false)
   const [savedNote,setSavedNote]=useState<{sourceId:string;name:string}|null>(message.savedNote||null)
   const [saveError,setSaveError]=useState('')
-  const context=useMemo(()=>({courseId,threadId:message.originalThread||threadId||undefined,itemId:message.id,onLearningChange,onAskAgent,onOpenCanvas,renderMarkdown}),[courseId,threadId,message.originalThread,message.id,onLearningChange,onAskAgent,onOpenCanvas,renderMarkdown])
+  const context=useMemo(()=>({courseId,threadId:message.originalThread||threadId||undefined,itemId:message.id,onOpenSource,onLearningChange,onAskAgent,onOpenCanvas,renderMarkdown}),[courseId,threadId,message.originalThread,message.id,onOpenSource,onLearningChange,onAskAgent,onOpenCanvas,renderMarkdown])
   const openLinked=useMemo(()=>(id:string,page?:number)=>{
     const entry=message.evidence?.find(e=>e.sourceId===id&&e.page===page)
     if(entry&&onEvidence)onEvidence(entry)
