@@ -40,10 +40,14 @@ function columnLetters(index:number){
   return result
 }
 
+import {readDraft,writeDraft} from './drafts'
+
 export function MediaReader({kind,courseId,source,onClose,onAskAboutDocument}:Props){
   const {t,folderDisplayName}=useI18n()
-  const [zoom,setZoom]=useState(1)
-  const [activeSheet,setActiveSheet]=useState<string>('')
+  const key='study-studio:media:'+courseId+':'+source.id
+  const [saved]=useState(()=>readDraft<{zoom:number,activeSheet:string}>(key))
+  const [zoom,setZoom]=useState(saved?.zoom||1)
+  const [activeSheet,setActiveSheet]=useState<string>(saved?.activeSheet||'')
   const [table,setTable]=useState<SpreadsheetData|null>(null)
   const [loading,setLoading]=useState(kind==='spreadsheet')
   const [error,setError]=useState('')
@@ -53,9 +57,7 @@ export function MediaReader({kind,courseId,source,onClose,onAskAboutDocument}:Pr
   const downloadUrl=fileUrl+'?download=1'
   const folderLabel=source.folder?folderDisplayName(source.folder):''
 
-  useEffect(()=>{
-    setZoom(1);setActiveSheet('');setTable(null);setError('')
-  },[courseId,source.id,kind])
+  useEffect(()=>{writeDraft(key,{zoom,activeSheet})},[key,zoom,activeSheet])
 
   useEffect(()=>{
     if(kind!=='spreadsheet')return

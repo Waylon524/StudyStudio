@@ -1,0 +1,53 @@
+.studio-pdf:has(.workspace-strip){display:flex;flex-direction:column;min-height:0}
+.workspace-stage{position:relative;min-height:0;flex:1;overflow:hidden}
+.visual-controls{padding:4px 6px;flex-wrap:wrap}
+.visual-controls input{max-width:105px;padding:5px;border-radius:5px;border:1px solid #d1cec4}
+.timeline-menu.study-inline-tools{display:block;max-height:48vh;overflow:auto;font-size:13px}
+.timeline-menu>div,.timeline-menu form,.branch-bar{display:flex;align-items:center;gap:8px;padding:5px 0}
+.timeline-menu>div:first-child{position:sticky;top:0;background:var(--lg-panel-bg,#fbfaf7);border-bottom:1px solid #ece8e1}
+.timeline-menu>div:not(:first-child)>button:first-child,.timeline-menu form input,.branch-bar span{flex:1;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.timeline-menu input{min-width:0;border:1px solid #ddd8d2;border-radius:7px;background:white;padding:5px}
+.timeline-menu small{display:block;color:#716d66}
+.timeline-menu button[aria-pressed=true],.timeline-actions button[aria-pressed=true]{color:#ac5630;background:#faece0;opacity:1}
+.deep-thread{border-left:2px solid #d1b097;padding:5px 0 5px 16px;margin:12px 0}
+.deep-thread summary{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:13px;color:#795033;cursor:pointer}
+.timeline-actions,.source-chips{display:flex;gap:4px;flex-wrap:wrap;margin:4px 0}
+.message.user{flex-wrap:wrap}
+.message.user .timeline-actions{justify-content:flex-end;flex-basis:100%}
+.timeline-actions button,.source-chips button,.citation-preview button{display:inline-flex;align-items:center;gap:4px;cursor:pointer;border:0;background:transparent;color:#6c645d;border-radius:7px;padding:3px 6px;font-size:12px}
+.timeline-actions button{opacity:.52}
+.timeline-actions button:hover{opacity:1;background:#eeeae3}
+.source-chips button{background:#f1efe9;overflow-wrap:anywhere;text-align:left}
+.source-chips small{color:#966040;white-space:nowrap}
+.citation-preview{padding:8px 16px;font-size:13px;max-height:95px;overflow:auto;background:#fff1cc}
+.citation-preview button{float:right}
+.reference-picker{display:inline-flex;position:relative;padding:4px;font-weight:600;color:#655e57}
+.reference-picker select{opacity:0;position:absolute;inset:0;width:100%;cursor:pointer}
+.course-backup{font-size:13px;padding:10px 0;border-bottom:1px solid #e2ddd6}
+.course-backup summary{cursor:pointer;font-weight:550}
+.course-backup .analytic-actions{margin:9px 0}
+.course-backup select{max-width:60%;padding:6px;background:white;border:1px solid #ddd;border-radius:8px}
+.analytics-panel{height:100%;overflow:auto;padding:20px;background:#faf9f6;color:#352f28;font-size:13px}
+.analytics-panel header,.analytic-filters,.analytic-actions,.skill-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.analytics-panel header,.skill-row{justify-content:space-between}
+.analytics-panel h2{font-size:21px;margin:0 0 12px}
+.analytics-panel h3{margin:24px 0 10px;font-size:14px}
+.analytics-panel small,.analytics-panel p{color:#716d64}
+.analytics-panel button,.analytics-panel select,.analytics-panel input,.open-analysis{background:white;color:inherit;border-radius:8px;padding:7px;border:1px solid #dedad3;font:inherit;cursor:pointer;max-width:100%}
+.open-analysis{width:100%;margin:0 0 8px;font-size:13px}
+.analytic-filters{margin:0 0 10px}
+.analytics-panel button:hover,.open-analysis:hover{background:#f1eee6}
+.analytics-panel button:disabled{opacity:.5;cursor:default}
+.analytics-panel button[aria-pressed=true],.analytic-actions button:first-child:enabled{color:white;background:#295c50}
+.analytic-stats{display:flex;flex-wrap:wrap;gap:6px;margin-top:15px}
+.analytic-stats section{background:#efede6;flex:1;min-width:100px;border-radius:10px;padding:12px}
+.analytic-stats strong{display:block;margin-top:6px;font-size:18px;font-weight:550;font-variant-numeric:tabular-nums}
+.analytics-panel .skill-row,.analytics-panel details{background:none;border:none;border-bottom:1px solid #e5e1d9;width:100%;padding:10px 0;text-align:left;border-radius:0}
+.skill-row span:first-child{flex:1;overflow-wrap:anywhere}
+.analytics-panel summary{cursor:pointer;overflow-wrap:anywhere}
+.activity-bars{height:85px;display:flex;gap:3px;border-bottom:1px solid #d9d6cd;margin-bottom:6px}
+.activity-bars>div{flex:1;display:flex;align-items:end;justify-content:center}
+.activity-bars>div>div{width:100%;max-width:42px;background:#ccc9bf;border-radius:3px 3px 0 0;overflow:hidden;display:flex;flex-direction:column-reverse}
+.activity-bars i{background:#477f70}
+.activity-bars b{background:#cf7753}
+::highlight(studio-quote){background:#ffe091;color:#3b2718}

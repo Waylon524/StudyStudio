@@ -17,7 +17,7 @@ import {
   Tag,
   X,
 } from 'lucide-react'
-import { evaluateQuestionReview, summarizeUnitMastery } from '../shared/practice-review.mjs'
+import { evaluateQuestionReview, summarizeUnitMastery, reviewAnalytics } from '../shared/practice-review.mjs'
 import { AnimatedCollapsible } from './AnimatedSidebar'
 import type { PracticeDeckMode } from './PracticeDeckReader'
 import {
@@ -105,7 +105,7 @@ export const LearningArea = memo(function LearningArea({
   threadId,
   onAskAgent,
   onOpenCanvas,
-  onOpenPracticeDeck,
+  onAnalytics,onOpenPracticeDeck,
   onManagePractice,
   onChanged,
   revision,
@@ -116,6 +116,7 @@ export const LearningArea = memo(function LearningArea({
   threadId?: string | null
   onAskAgent?: (text: string) => void
   onOpenCanvas?: (canvas: CanvasSpec, meta?: OpenCanvasMeta) => void
+  onAnalytics?:()=>void
   onOpenPracticeDeck?: (mode: PracticeDeckMode, unit?: string) => void
   onManagePractice?: () => void
   onChanged?: () => void
@@ -134,6 +135,9 @@ export const LearningArea = memo(function LearningArea({
 
   const items = data.items || []
   const canvases = data.canvases || []
+  const [period,setPeriod]=useState<'week'|'month'>('week')
+  const analysis=useMemo(()=>reviewAnalytics(items),[items])
+  const stats=analysis[period]
   const masterySummary = useMemo(() => summarizeUnitMastery(items, data.attempts), [items, data.attempts])
   const visible = useMemo(
     () =>
@@ -356,6 +360,7 @@ export const LearningArea = memo(function LearningArea({
         </div>
       )}
 
+      {onAnalytics&&<button className="open-analysis" type="button" onClick={onAnalytics}>{locale==='zh-CN'?'学习分析':'Learning analytics'} ↗</button>}
       <div className="practice-toolbar">
         {onOpenPracticeDeck && (
           <button
@@ -437,6 +442,16 @@ export const LearningArea = memo(function LearningArea({
               style={{ width: `${(masterySummary.overall.needsReview / masterySummary.overall.total) * 100}%` }}
             />
           </div>
+          <details className="review-analysis">
+            <summary>{t('analytics.title')}</summary>
+            <div className="study-inline-tools">
+              {(['week','month'] as const).map(range=><button key={range} aria-pressed={period===range} onClick={()=>setPeriod(range)}>{t('analytics.days',{n:range==='week'?7:30})}</button>)}
+            </div>
+            <strong>{stats.independent?t('analytics.score',{correct:stats.correct,total:stats.independent})+' · '+Math.round(100*stats.correct/stats.independent)+'%':t('analytics.none')}</strong>
+            <div>{t('analytics.other',{assisted:stats.assisted,self:stats.self,pending:stats.pending})}</div>
+            <div>{t('analytics.upcoming',{n:analysis.upcoming})}</div>
+            {analysis.weak.length>0&&<div>{t('analytics.weak')} · {analysis.weak.map(([name,n])=>name+' × '+n).join(' · ')}</div>}
+          </details>
         </div>
       )}
 

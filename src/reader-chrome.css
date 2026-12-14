@@ -1,0 +1,100 @@
+/* Keep a single row above the page. Size against the split pane, not the window. */
+.studio-pdf:has(.workspace-strip){container:reading / inline-size}
+.workspace-strip,.workspace-list,.workspace-tab,.reader-tools,.chat-tools{
+ display:flex;align-items:center;min-width:0
+}
+.workspace-strip{
+ position:relative;z-index:5;flex:none;height:var(--studio-topbar-size,52px);
+ padding:0 9px;gap:6px;background:#f9f8f5;color:#5e5a54;border-bottom:1px solid #29211514
+}
+.workspace-list{flex:1;gap:3px;overflow-x:auto;scrollbar-width:none;overscroll-behavior:contain}
+.workspace-list::-webkit-scrollbar,.tab-switcher summary::-webkit-details-marker{display:none}
+.workspace-tab{
+ flex:0 1 158px;min-width:min(94px,100%);gap:3px;height:32px;padding:0 4px 0 9px;
+ border-radius:9px;color:#736e68;font-size:12px
+}
+.workspace-tab.active{
+ color:#282520;background:#fff;box-shadow:inset 0 0 0 1px #3929001a,0 1px 3px #3724090a
+}
+.workspace-tab:not(.active):hover{background:#eceae5}
+.workspace-tab button,.tab-menu button,.tab-switcher summary,.page-visual,.chat-tools button{
+ display:flex;align-items:center;justify-content:center;gap:5px;cursor:pointer;color:inherit;
+ border:none;background:transparent;border-radius:7px;padding:0;font:inherit;flex:none
+}
+.workspace-tab button[role=tab]{min-width:0;flex:1;justify-content:start;height:100%}
+.workspace-tab span,.tab-menu span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace-tab small,.tab-menu small{font-size:11px;font-variant-numeric:tabular-nums;color:#956141}
+.workspace-tab button:last-child{width:20px;height:22px}
+.workspace-tab svg,.tab-menu svg{width:14px;height:14px;flex:none}
+.tab-switcher{position:relative;flex:none}
+.tab-switcher summary{list-style:none;width:24px;height:27px}
+.tab-switcher[open] summary,.tab-switcher summary:hover,.workspace-tab button:last-child:hover,
+.tab-menu button:enabled:hover,.page-visual:hover,.chat-tools button:hover:enabled{background:#3823050e}
+.tab-menu,.chat-panel{
+ position:absolute;z-index:32;border-radius:15px;padding:7px;color:#4b4741;
+ background:var(--lg-panel-bg,#fffefa);backdrop-filter:var(--lg-blur-panel);-webkit-backdrop-filter:var(--lg-blur-panel);
+ box-shadow:var(--lg-rim-panel,0 10px 32px #2313001c)
+}
+.tab-menu{top:calc(100% + 6px);left:0;width:min(265px,75cqw);max-height:75vh;overflow:auto}
+.tab-menu button{width:100%;padding:7px 9px;gap:10px;justify-content:flex-start;font-size:13px}
+.tab-menu button:disabled,.chat-tools button:disabled{opacity:.4;cursor:default}
+.tab-menu button[aria-current=true]{color:#965638}
+.tab-destinations{border-bottom:1px solid #3724091a;padding-bottom:5px;margin-bottom:5px;overflow:auto;max-height:32vh}
+.tab-destinations small{margin-left:auto}
+.reader-tools{flex:none}
+.reader-tools:empty{display:none}
+.workspace-strip .reader-tools>header{
+ display:flex;align-items:center;min-height:0;height:auto;flex:0 0 auto;gap:2px;
+ background:none;border:0;padding:0;white-space:nowrap
+}
+.reader-tools .embed-pdf-reader-pages{margin-right:4px;padding:2px 3px;gap:0}
+.reader-tools .embed-pdf-reader-pages input{min-width:2ch;height:22px;padding:0 4px}
+.reader-tools .embed-pdf-reader-pages .embed-pdf-reader-icon{width:24px;height:26px}
+.reader-tools .embed-pdf-reader-ask span{display:none}
+.reader-tools .embed-pdf-reader-ask{width:26px;height:26px;padding:0}
+.page-visual{gap:4px;font-size:12px;height:28px;padding:0 6px;white-space:nowrap}
+.page-visual[aria-pressed=true],.chat-tools button[aria-expanded=true],.chat-tools .chat-latest{background:#f7e7dd;color:#a64c29}
+@container reading (max-width:620px){
+ .workspace-strip{padding:0 6px;gap:3px}
+ .page-visual span{display:none}
+ .reader-tools .embed-pdf-reader-icon,.page-visual{width:26px;height:27px;padding:0}
+ .reader-tools .embed-pdf-reader-pages{margin:0;padding-inline:1px}
+ .reader-tools .embed-pdf-reader-page-count{font-size:11px}
+}
+@container reading (max-width:415px){
+ .workspace-strip{padding:0 4px;gap:1px}
+ .reader-tools .embed-pdf-reader-pages .embed-pdf-reader-icon{width:20px}
+ .reader-tools .embed-pdf-reader-page-count{padding:0 1px}
+ .workspace-tab{padding-left:5px;gap:0}
+ .reader-tools .pdf-reader-selection-ask{max-width:80px;text-overflow:ellipsis;overflow:hidden}
+}
+@container reading (max-width:340px){
+ .reader-tools .embed-pdf-reader-page-count{display:none}
+}
+.studio-pdf>.citation-preview{
+ position:absolute;top:calc(var(--studio-topbar-size,52px) + 8px);left:14px;right:14px;
+ max-width:520px;margin:auto;z-index:3;box-shadow:var(--lg-rim-pill);border-radius:10px;
+ background:#fff4dce8;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);overflow-wrap:anywhere
+}
+/* Chat utilities share the course header and never change the scroll viewport. */
+.chat-tools{
+ background:var(--lg-pill-bg);backdrop-filter:var(--lg-blur-pill);-webkit-backdrop-filter:var(--lg-blur-pill);
+ box-shadow:var(--lg-rim-pill);height:34px;gap:2px;border-radius:999px;padding:3px 4px;color:#564f48
+}
+.chat-tools button{width:28px;height:28px;border-radius:50%}
+.chat-panel{right:14px;top:calc(var(--studio-topbar-size) + 2px);width:min(390px,calc(100% - 28px));padding:7px 12px}
+.chat-panel .timeline-menu>div:first-child{gap:4px;flex-wrap:wrap;z-index:1;backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px)}
+.chat-panel .timeline-menu input[type=search]{flex:1;width:85px;min-width:64px;font-size:12px}
+.chat-panel .timeline-menu strong{display:block;overflow:hidden;text-overflow:ellipsis;font-weight:550}
+.chat-panel .timeline-menu small{margin-top:4px;overflow:hidden;text-overflow:ellipsis}
+.chat-panel .timeline-menu p{text-align:center;color:#80776e}
+.history-pages{justify-content:center;padding:6px 0 0;border-top:1px solid #38230514}
+.history-refs{max-height:42vh;overflow:auto;font-size:13px;padding:6px 0}
+.history-refs strong,.history-refs span{display:block;padding:4px 6px 8px}
+.history-refs button{padding-block:8px}
+@container (max-width:530px){
+ .studio-topbar .studio-header-right .reader-toggle{width:32px;padding:0;justify-content:center}
+ .studio-header-right .reader-toggle span,.studio-header-right .studio-connection-pill span:not(.connection-dot){display:none}
+ .studio-header-right .studio-opening{display:none}
+ .chat-tools button{width:25px}
+}

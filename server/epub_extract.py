@@ -78,7 +78,7 @@ class _Text(HTMLParser):
         return re.sub(r'\n\s*\n+', '\n\n', ''.join(self.parts)).strip()
 
 
-def read_epub(path, limit=100000):
+def read_epub(path, limit=100000, *, indexing=False):
     parts, warnings = [], []
     expanded = 0
     truncated = False
@@ -126,11 +126,12 @@ def read_epub(path, limit=100000):
         spine = next((e for e in package if _local(e.tag) == 'spine'), None)
         entries = {e.attrib.get('id'): e.attrib for e in manifest or [] if _local(e.tag) == 'item'}
         refs = [e.attrib.get('idref') for e in spine or [] if _local(e.tag) == 'itemref']
-        if len(refs) > MAX_DOCUMENTS:
+        max_docs = 1000 if indexing else MAX_DOCUMENTS
+        if len(refs) > max_docs:
             truncated = True
         docs_with_text = 0
         chars = sum(len(p) for p in parts)
-        for ref in refs[:MAX_DOCUMENTS]:
+        for section, ref in enumerate(refs[:max_docs], 1):
             item = entries.get(ref)
             if not item:
                 warnings.append('部分 EPUB 阅读顺序引用缺失，预览可能不完整。')
@@ -161,7 +162,7 @@ def read_epub(path, limit=100000):
             text = parser.text()
             if text:
                 docs_with_text += 1
-                part = '[EPUB 正文片段：' + member + ']\n' + text
+                part = (f'[第 {section} 页]\n' if indexing else '[EPUB 正文片段：' + member + ']\n') + text
                 parts.append(part)
                 chars += len(part)
             truncated |= parser.truncated

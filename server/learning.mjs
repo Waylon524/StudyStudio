@@ -17,7 +17,7 @@ const extractor = fileURLToPath(new URL('./file-extract.py', import.meta.url));
 const now = () => new Date().toISOString();
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 24);
 const blank = () => ({version:1, courseId:null, sets:[], items:[], attempts:[], attachments:[], turns:[], readingPositions:{}, canvases:[], practiceCategories:[], deletedQuestionIds:[]});
-const PRACTICE_META_KEYS = new Set(['unit', 'knowledgePoint', 'organizedBy', 'organizedAt', 'editedAt', 'createdAt']);
+const PRACTICE_META_KEYS = new Set(['version','unit', 'knowledgePoint', 'organizedBy', 'organizedAt', 'editedAt', 'createdAt']);
 const stripPracticeMeta = item => Object.fromEntries(Object.entries(item).filter(([key]) => !PRACTICE_META_KEYS.has(key)));
 const memoryStart='<!-- STUDY-STUDIO MEMORY START -->', memoryEnd='<!-- STUDY-STUDIO MEMORY END -->';
 const internalFiles=new Set(['AGENTS.md','学习进度.md','课程重要信息.md']);
@@ -27,7 +27,30 @@ const agentWritableExtensions=new Set(['.md','.markdown','.html','.htm','.txt','
 const MAX_AGENT_FILE_BYTES=500*1024;
 const mimeTypes={'.pdf':'application/pdf','.txt':'text/plain','.md':'text/markdown','.markdown':'text/markdown','.html':'text/html','.htm':'text/html','.csv':'text/csv','.tsv':'text/tab-separated-values','.json':'application/json','.tex':'text/plain','.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','.pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.gif':'image/gif'};
 const renderMemory=m=>{const escape=x=>x.replace(/[\r\n]+/g,' ').replace(/<!--/g,'&lt;!--');return [memoryStart,'## 已记录的课程偏好与约定','',...['preferences','courseRules'].flatMap(k=>[`### ${k==='preferences'?'学习偏好':'课程规则'}`,...m[k].map(x=>`- ${escape(x.text)}（依据：${escape(x.source)}；${escape(x.evidence)}；ID：${x.id}）`),'']),memoryEnd].join('\n');};
-const decorated = (s, item) => { const attempts=s.attempts.filter(a=>a.questionId===item.id); return {...item,attempts,latestAttempt:attempts.at(-1) || null,reveals:s.turns.filter(e=>e.kind==='reveal' && e.questionId===item.id)}; };
+import {numberAttempts,questionForAttempt} from './attempt-context.mjs';
+function studyGroups(s){
+  const groups=new Map(s.items.map(q=>[q.id,{version:q.version||1,attempts:[],reveals:[]}]));
+  for(const a of s.attempts){
+    const group=groups.get(a.questionId);
+    if(group?.version===(a.questionVersion||1))group.attempts.push(a);
+  }
+  for(const e of s.turns){
+    if(e.kind!=='reveal')continue;
+    const group=groups.get(e.questionId);
+    if(group?.version===(e.questionVersion||1))group.reveals.push(e);
+  }
+  return groups;
+}
+function decorated(s,item,groups=studyGroups(s),compact=false){
+  const {attempts,reveals}=groups.get(item.id);
+  return {...item,reveals,...(compact?{}:{attempts,latestAttempt:attempts.at(-1)||null})};
+}
+const gradingKey=q=>JSON.stringify([q.prompt,q.options?.map(o=>[o.id,o.text]),!!q.multiple,q.answer,q.acceptedAnswers||[],q.rubric||'']);
+function checkReview(item,version,reviewId){
+  if(version!==undefined&&version!==(item.version||1))throw Object.assign(Error('题目已更新，请刷新后重新作答。'),{status:409});
+  if(reviewId!==undefined&&(typeof reviewId!=='string'||!reviewId||reviewId.length>128))throw Object.assign(Error('复习编号无效。'),{status:400});
+}
+const decorateAll=(s,items)=>{const groups=studyGroups(s);return items.map(i=>decorated(s,i,groups))};
 const brief = value => String(value ?? '').replace(/[\r\n]+/g,' ').replace(/\s+/g,' ').slice(0,120);
 const answerImageDescriptor=(course,image)=>({id:image.id,name:image.name,mime:'image/png',originalMime:image.originalMime,size:image.size,width:image.width,height:image.height,url:'/api/courses/'+encodeURIComponent(course.id)+'/answer-images/'+image.id,...(image.warning?{warning:image.warning}:{})});
 const imageDigest=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -38,7 +61,7 @@ const templates = {
 };
 
 export class LearningStore {
-  constructor({root} = {}) { this.root = path.resolve(root || process.env.STUDY_WORKSPACE_ROOT || path.join(os.homedir(),'Documents','StudyStudio')); this.locks = new Map(); this.scans=new Map(); }
+  constructor({root} = {}) { this.root = path.resolve(root || process.env.STUDY_WORKSPACE_ROOT || path.join(os.homedir(),'Documents','StudyStudio')); this.locks = new Map(); this.scans=new Map(); this.readerLocks=new Map(); this.sourceCache=new Map(); }
   coursePath(course) {
     const name = course?.name, id = course?.id;
     if (typeof id !== 'string' || !id.trim() || typeof name !== 'string' || !name.trim() || name === '.' || name === '..' || /[\/\\\x00-\x1f]/.test(name) || name.length > 180) throw Error('无效的课程名称或 ID。');
@@ -67,7 +90,7 @@ export class LearningStore {
   }
   async _ensureTemplates(course) {for(const [name,text] of Object.entries(templates)){const target=await this.safePath(course,name);try{await fs.writeFile(target,text,{flag:'wx',mode:0o600})}catch(error){if(error.code!=='EEXIST')throw error;}}}
   async _load(course,{ensureTemplates=false}={}) {
-    const read=async()=>{const target=await this.safePath(course,'.study-studio/state.json'),handle=await fs.open(target,constants.O_RDONLY|constants.O_NOFOLLOW);try{const state=JSON.parse(await handle.readFile('utf8'));if(state.courseId!==course.id)throw Error('该课程目录已属于另一课程，无法复用。');if(ensureTemplates)await this._ensureTemplates(course);return state;}finally{await handle.close();}};
+    const read=async()=>{const target=await this.safePath(course,'.study-studio/state.json'),handle=await fs.open(target,constants.O_RDONLY|constants.O_NOFOLLOW);try{const state=JSON.parse(await handle.readFile('utf8'));if(state.courseId!==course.id)throw Error('该课程目录已属于另一课程，无法复用。');numberAttempts(state);if(ensureTemplates)await this._ensureTemplates(course);return state;}finally{await handle.close();}};
     try{return await read()}catch(error){if(error.code!=='ENOENT')throw error;await this.initCourse(course);return read();}
   }
   async _save(course,state) {
@@ -80,13 +103,15 @@ export class LearningStore {
     const task = previous.catch(()=>{}).then(async()=>{ const state = await this._load(course,{ensureTemplates}); const value = await fn(state); if(shouldSave())await this._save(course,state); return value; });
     this.locks.set(key,task); try { return await task; } finally { if (this.locks.get(key) === task) this.locks.delete(key); }
   }
-  async listItems(course, filter = {}) { const s = await this._load(course); return s.items.filter(i => (!filter.threadId || i.threadId === filter.threadId) && (!filter.type || i.type === filter.type) && (!filter.tag || i.tags?.includes(filter.tag))).map(i=>decorated(s,i)); }
+  async listItems(course, filter = {}) { const s = await this._load(course); return decorateAll(s,s.items.filter(i => (!filter.threadId || i.threadId === filter.threadId) && (!filter.type || i.type === filter.type) && (!filter.tag || i.tags?.includes(filter.tag)))); }
   async listSavedCanvases(course) { const s=await this._load(course);return s.canvases||[]; }
   async saveCanvas(course,{threadId,itemId,canvas}) {
     if(typeof threadId!=='string'||!threadId||threadId.length>200||typeof itemId!=='string'||!itemId||itemId.length>200)throw Error('缺少有效的聊天或消息 ID。');
-    const spec=validateCanvasSpec(canvas),id=digest([course.id,threadId,itemId,spec.id]);let changed=false;
+    const spec=validateCanvasSpec(canvas);let changed=false;
     return this._mutate(course,async s=>{
       s.canvases ||= [];
+      const origin=s.canvases.find(x=>x.originCourseId&&x.threadId===threadId&&x.itemId===itemId)?.originCourseId||course.id;
+      const id=digest([origin,threadId,itemId,spec.id]);
       const old=s.canvases.find(item=>item.id===id);
       if(old){
         if(old.sourceId!==spec.id||old.title!==spec.title||old.html!==spec.html||old.height!==spec.height)throw Error('已保存的画布内容发生变化，请使用新的画布 ID。');
@@ -121,9 +146,11 @@ export class LearningStore {
   async registerSet(course,{threadId,itemId,spec}) {
     if (typeof threadId !== 'string' || !threadId || typeof itemId !== 'string' || !itemId) throw Error('缺少聊天或消息 ID。');
     validateStudySpec(spec);
+    let changed=false;
     return this._mutate(course,s => {
-      const setId = digest([course.id,threadId,itemId,spec.id || 'set']);
-      const incoming = spec.items.map((q,i) => ({...q,id:digest([course.id,threadId,itemId,spec.id || 'set',q.id ?? String(i+1)]),sourceId:q.id ?? String(i+1),setId,threadId,itemId}));
+      const origin=s.sets.find(x=>x.originCourseId&&x.threadId===threadId&&x.itemId===itemId)?.originCourseId||course.id;
+      const setId = digest([origin,threadId,itemId,spec.id || 'set']);
+      const incoming = spec.items.map((q,i) => ({...q,id:digest([origin,threadId,itemId,spec.id || 'set',q.id ?? String(i+1)]),sourceId:q.id ?? String(i+1),setId,threadId,itemId}));
       const specHash = digest(incoming);
       const old = s.sets.find(x => x.id === setId);
       if (old) {
@@ -137,12 +164,13 @@ export class LearningStore {
           if (!anyEdited && JSON.stringify(existing.map(stripPracticeMeta)) !== JSON.stringify(survivingIncoming)) {
             throw Error('已有题组内容发生变化，请使用新的消息 ID。');
           }
-          old.specHash = specHash;
+          old.specHash = specHash;changed=true;
         }
-        return {set:old,items:existing.map(i=>decorated(s,i))};
+        return {set:old,items:decorateAll(s,existing)};
       }
-      const set = {id:setId,threadId,itemId,title:spec.title || '',specHash,createdAt:now()}; s.sets.push(set); s.items.push(...incoming); return {set,items:incoming.map(i=>decorated(s,i))};
-    });
+      changed=true;
+      const set = {id:setId,threadId,itemId,title:spec.title || '',specHash,createdAt:now()}; s.sets.push(set); s.items.push(...incoming); return {set,items:decorateAll(s,incoming)};
+    },{shouldSave:()=>changed});
   }
   _collectPracticeCategories(state) {
     const map = new Map();
@@ -278,7 +306,7 @@ export class LearningStore {
       }
       if (!updatedCount) throw Object.assign(Error('未找到指定的题目。'), { status: 404 });
       if (category.unit || category.knowledgePoint) this._ensureCategoryEntry(s, category);
-      return { updatedCount, categories: this._collectPracticeCategories(s), items: s.items.filter(item => idSet.has(item.id)).map(item => decorated(s, item)) };
+      return { updatedCount, categories: this._collectPracticeCategories(s), items: decorateAll(s,s.items.filter(item => idSet.has(item.id))) };
     });
   }
   async applyPracticeOrganization(course, assignments) {
@@ -303,7 +331,7 @@ export class LearningStore {
         this._ensureCategoryEntry(s, assigned);
         organizedCount++;
       }
-      return { organizedCount, totalCount: s.items.length, categories: this._collectPracticeCategories(s), items: s.items.map(item => decorated(s, item)) };
+      return { organizedCount, totalCount: s.items.length, categories: this._collectPracticeCategories(s), items: decorateAll(s,s.items) };
     });
   }
   async updateQuestion(course, patch = {}) {
@@ -314,6 +342,7 @@ export class LearningStore {
       const index = s.items.findIndex(item => item.id === patch.questionId);
       if (index < 0) throw Object.assign(Error('未找到指定题目。'), { status: 404 });
       const current = s.items[index];
+      checkReview(current,patch.version);
       const next = { ...current };
       let contentChanged = false;
       if (patch.prompt !== undefined) {
@@ -376,6 +405,12 @@ export class LearningStore {
       } catch (error) {
         throw Object.assign(Error(error.message || '题目内容无效。'), { status: 400 });
       }
+      if(gradingKey(next)!==gradingKey(current)){
+        const history=(s.questionHistory||={});
+        (history[current.id]||={})[current.version||1]=current;
+        next.version=(current.version||1)+1;
+        contentChanged=true;
+      }
       if (contentChanged) next.editedAt = now();
       s.items[index] = next;
       return { item: decorated(s, next), categories: this._collectPracticeCategories(s) };
@@ -391,6 +426,8 @@ export class LearningStore {
       if (!removed.length) throw Object.assign(Error('未找到要删除的题目。'), { status: 404 });
       const removedIds = new Set(removed.map(item => item.id));
       s.items = s.items.filter(item => !removedIds.has(item.id));
+      for(const id of removedIds)if(s.questionHistory)delete s.questionHistory[id];
+      for(const a of s.attempts)if(removedIds.has(a.questionId)&&a.sequence<=s.legacySequenceMax)(s.deletedAttemptCursors||={})[a.id]=a.sequence;
       s.attempts = s.attempts.filter(attempt => !removedIds.has(attempt.questionId));
       s.turns = s.turns.filter(turn => !(turn.kind === 'reveal' && removedIds.has(turn.questionId)));
       s.deletedQuestionIds = [...new Set([...(s.deletedQuestionIds || []), ...removedIds])];
@@ -463,31 +500,32 @@ export class LearningStore {
   async readAttemptImages(course,attemptId) {
     const state=await this._load(course),attempt=state.attempts.find(attempt=>attempt.id===attemptId);
     if(!attempt)throw Error('未找到作答。');
-    const question=state.items.find(question=>question.id===attempt.questionId),images=[];
+    const question=questionForAttempt(state,attempt,state.items.find(question=>question.id===attempt.questionId)),images=[];
     for(const descriptor of attempt.images||[]){
       const saved=state.answerImages?.find(image=>image.id===descriptor.id);if(!saved||saved.questionId!==attempt.questionId)throw Error('作答图片不属于这道题。');
       const loaded=await this.getAnswerImage(course,saved.id);images.push({...loaded.image,absolutePath:loaded.absolutePath,data:loaded.data});
     }
     return {attempt,question,images};
   }
-  async submitAttempt(course,{questionId,answer,hintUsed=false,revealed=false,clientId,imageIds=[]}) {
+  async submitAttempt(course,{questionId,answer,hintUsed=false,revealed=false,clientId,imageIds=[],questionVersion,reviewId}) {
     if (clientId !== undefined && (typeof clientId !== 'string' || !clientId || clientId.length > 200)) throw Error('提交 ID 无效。');
     if(!Array.isArray(imageIds)||imageIds.length>MAX_ANSWER_IMAGES||new Set(imageIds).size!==imageIds.length||imageIds.some(id=>typeof id!=='string'||!ANSWER_IMAGE_ID.test(id)))throw Error('每条简答题作答最多附 4 张不同图片。');
     return this._mutate(course,async s => {
       const item=s.items.find(x=>x.id===questionId); if (!item) throw Error('未找到题目。');
       const old=clientId && s.attempts.find(x=>x.clientId===clientId);
-      if (old) { if (old.questionId !== questionId || JSON.stringify(old.answer)!==JSON.stringify(answer)||JSON.stringify((old.images||[]).map(image=>image.id))!==JSON.stringify(imageIds)) throw Error('提交 ID 已用于不同答案。'); return {attempt:old,item:decorated(s,item)}; }
+      if (old) { if (old.questionId !== questionId || (questionVersion!=null&&(old.questionVersion||1)!==questionVersion) || JSON.stringify(old.answer)!==JSON.stringify(answer)||JSON.stringify((old.images||[]).map(image=>image.id))!==JSON.stringify(imageIds)) throw Error('提交 ID 已用于不同答案。'); return {attempt:old,item:decorated(s,item)}; }
+      checkReview(item,questionVersion,reviewId);
       if(imageIds.length&&item.type!=='short_answer')throw Error('仅简答题可以提交作答图片。');
       const images=[];
       for(const id of imageIds){const image=s.answerImages?.find(image=>image.id===id);if(!image||image.questionId!==questionId)throw Error('作答图片不属于这道题或已过期。');await this.getAnswerImage(course,id);images.push(answerImageDescriptor(course,image));}
       const grade=item.type==='short_answer'&&imageIds.length&&typeof answer==='string'?{status:'pending_feedback',correct:null}:gradeAnswer(item,answer); if (grade.status === 'invalid') throw Error('作答格式无效。');
-      const attempt={id:randomUUID(),questionId,answer,...(images.length?{images}:{}),hintUsed:!!hintUsed,revealed:!!revealed || s.turns.some(e=>e.kind==='reveal' && e.questionId===questionId),clientId:clientId || null,createdAt:now(),grade,feedback:null};
+      const attempt={id:randomUUID(),sequence:++s.attemptSequence,questionId,questionVersion:item.version||1,reviewId,answer,...(images.length?{images}:{}),hintUsed:!!hintUsed,revealed:!!revealed || s.turns.some(e=>e.kind==='reveal' && e.questionId===questionId && (e.questionVersion||1)===(item.version||1) && e.reviewId===reviewId),clientId:clientId || null,createdAt:now(),grade,feedback:null};
       const outcome=grade.status==='graded' ? (grade.correct ? '客观题判定正确' : '客观题判定错误') : grade.status==='pending_feedback' ? '简答题等待反馈' : `闪卡自评 ${brief(answer)}（不代表掌握）`;
       await this._append(course,'学习进度.md',`\n- ${attempt.createdAt} · 作答 ${attempt.id} · 题目：${brief(item.prompt)} · ${outcome}${images.length?` · 图片作答 ${images.length} 张`:''} · ${attempt.hintUsed?'使用过提示':'未记录使用提示'} · ${attempt.revealed?'作答前已揭晓':'未记录事先揭晓'}\n`);
       s.attempts.push(attempt); return {attempt,item:decorated(s,item)};
     });
   }
-  async reveal(course,questionId) { return this._mutate(course,async s=>{ const item=s.items.find(x=>x.id===questionId); if (!item) throw Error('未找到题目。'); const event={id:randomUUID(),questionId,createdAt:now(),kind:'reveal'}; await this._append(course,'学习进度.md',`\n- ${event.createdAt} · 揭晓 ${event.id} · 题目：${brief(item.prompt)} · 此操作不计作答\n`); s.turns.push(event); return event; }); }
+  async reveal(course,questionId,{reviewId,questionVersion}={}) { return this._mutate(course,async s=>{ const item=s.items.find(x=>x.id===questionId); if (!item) throw Error('未找到题目。'); checkReview(item,questionVersion,reviewId); const event={id:randomUUID(),questionId,questionVersion:item.version||1,reviewId,createdAt:now(),kind:'reveal'}; await this._append(course,'学习进度.md',`\n- ${event.createdAt} · 揭晓 ${event.id} · 题目：${brief(item.prompt)} · 此操作不计作答\n`); s.turns.push(event); return event; }); }
   async applyFeedback(course,{attemptId,feedback,correct,score}) { return this._mutate(course,async s=>{ const a=s.attempts.find(x=>x.id===attemptId); if (!a) throw Error('未找到作答。'); if (typeof feedback !== 'string' || !feedback.trim() || feedback.length > 12000 || (correct !== undefined && typeof correct !== 'boolean') || (score !== undefined && (typeof score !== 'number' || !Number.isFinite(score)))) throw Error('反馈无效。'); const entry={text:feedback,correct:correct ?? null,score:score ?? null,createdAt:now(),source:'agent'}; const item=s.items.find(x=>x.id===a.questionId); await this._append(course,'学习进度.md',`\n- ${entry.createdAt} · AI 反馈 · 作答 ${a.id} · 题目：${brief(item?.prompt)} · ${brief(feedback)}${correct===undefined?'':` · AI 判断：${correct?'正确':'错误'}`}${score===undefined?'':` · AI 评分：${score}`}\n`); a.feedbackHistory ||= []; a.feedbackHistory.push(entry); a.feedback=entry; return {attempt:a,feedback:entry}; }); }
   async scanWorkspace(course) {
     const key=this.coursePath(course)+'\0'+course.id;if(this.scans.has(key))return this.scans.get(key);
@@ -501,9 +539,9 @@ export class LearningStore {
         if(entry.name.startsWith('.')||entry.isSymbolicLink())continue;
         const relativePath=relative?`${relative}/${entry.name}`:entry.name;
         if(entry.isDirectory()){
-          if(depth<5&&folders.length<500){await this.safePath(course,relativePath);folders.push({path:relativePath,name:entry.name,kind:relativePath.split('/').some(segment=>segment==='课件'||segment.toLowerCase()==='courseware')?'courseware':'material'});}
-          if(depth<5&&files.length<500)await walk(relativePath,depth+1);
-        }else if(entry.isFile()&&files.length<500){const stat=await fs.stat(await this.safePath(course,relativePath));if(stat.isFile())files.push({relativePath,name:entry.name,size:stat.size,modifiedAt:stat.mtime.toISOString(),identity:`${stat.dev}:${stat.ino}`});}
+          {await this.safePath(course,relativePath);folders.push({path:relativePath,name:entry.name,kind:relativePath.split('/').some(segment=>segment==='课件'||segment.toLowerCase()==='courseware')?'courseware':'material'});}
+          await walk(relativePath,depth+1);
+        }else if(entry.isFile()){const stat=await fs.stat(await this.safePath(course,relativePath));if(stat.isFile())files.push({relativePath,name:entry.name,size:stat.size,modifiedAt:stat.mtime.toISOString(),identity:`${stat.dev}:${stat.ino}`});}
       }
     };
     await walk('',0);return {files,folders};
@@ -519,8 +557,8 @@ export class LearningStore {
         for(const entry of await fs.readdir(dir,{withFileTypes:true})){
           if(entry.name.startsWith('.')||entry.isSymbolicLink())continue;
           const relativePath=relative?`${relative}/${entry.name}`:entry.name;
-          if(entry.isDirectory()){if(depth<5&&files.length<500)await walk(relativePath,depth+1);}
-          else if(entry.isFile()&&files.length<500){const stat=await fs.stat(await this.safePath(course,relativePath));if(stat.isFile())files.push({relativePath,name:entry.name,size:stat.size});}
+          if(entry.isDirectory()){await walk(relativePath,depth+1);}
+          else if(entry.isFile()){const stat=await fs.stat(await this.safePath(course,relativePath));if(stat.isFile())files.push({relativePath,name:entry.name,size:stat.size});}
         }
       };
       await walk('',0);
@@ -601,12 +639,19 @@ export class LearningStore {
   async indexSources(course,files) {
     let changed=false;return this._mutate(course,async s=>{
       if(!s.sourceIndex){s.sourceIndex=[];changed=true;}const currentIdentityByPath=new Map(files.map(f=>[f.relativePath,f.identity])),used=new Set(),selection=s.sourceSelection||{};
+      const byIdentity=new Map(),ids=new Set(s.deletedSourceIds||[]);
+      for(const record of s.sourceIndex){
+        if(!byIdentity.has(record.identity))byIdentity.set(record.identity,[]);
+        byIdentity.get(record.identity).push(record);ids.add(record.id);
+      }
+      const byPath=new Map(s.attachments.map(a=>[a.relativePath,a])),byId=new Map(s.attachments.map(a=>[a.id,a]));
       const result=[];for(const f of files){
-        let record=s.sourceIndex.find(x=>!used.has(x.id)&&x.relativePath===f.relativePath&&x.identity===f.identity);
-        if(!record){for(const candidate of s.sourceIndex.filter(x=>!used.has(x.id)&&x.identity===f.identity&&currentIdentityByPath.get(x.relativePath)!==x.identity)){let stillExists=false;try{const st=await fs.lstat(await this.safePath(course,candidate.relativePath));stillExists=!st.isSymbolicLink()&&`${st.dev}:${st.ino}`===candidate.identity}catch(e){if(e.code!=='ENOENT')throw e}if(!stillExists){record=candidate;break}}}
-        if(!record){let id=digest([course.id,'source',f.relativePath]);if(s.sourceIndex.some(x=>x.id===id))id=digest([course.id,'source',randomUUID()]);record={id,relativePath:f.relativePath,identity:f.identity,attachmentId:s.attachments.find(a=>a.relativePath===f.relativePath)?.id||null};s.sourceIndex.push(record);changed=true;}
+        const candidates=byIdentity.get(f.identity)||[];
+        let record=candidates.find(x=>!used.has(x.id)&&x.relativePath===f.relativePath&&x.identity===f.identity);
+        if(!record){for(const candidate of candidates.filter(x=>!used.has(x.id)&&x.identity===f.identity&&currentIdentityByPath.get(x.relativePath)!==x.identity)){let stillExists=false;try{const st=await fs.lstat(await this.safePath(course,candidate.relativePath));stillExists=!st.isSymbolicLink()&&`${st.dev}:${st.ino}`===candidate.identity}catch(e){if(e.code!=='ENOENT')throw e}if(!stillExists){record=candidate;break}}}
+        if(!record){let id=digest([course.id,'source',f.relativePath]);if(ids.has(id))id=digest([course.id,'source',randomUUID()]);ids.add(id);record={id,relativePath:f.relativePath,identity:f.identity,attachmentId:byPath.get(f.relativePath)?.id||null};s.sourceIndex.push(record);changed=true;}
         used.add(record.id);if(record.relativePath!==f.relativePath||record.identity!==f.identity)changed=true;record.relativePath=f.relativePath;record.identity=f.identity;
-        const attachment=record.attachmentId&&s.attachments.find(a=>a.id===record.attachmentId);if(attachment&&attachment.relativePath!==f.relativePath){attachment.relativePath=f.relativePath;changed=true;}
+        const attachment=record.attachmentId&&byId.get(record.attachmentId);if(attachment&&attachment.relativePath!==f.relativePath){attachment.relativePath=f.relativePath;changed=true;}
         const folder=path.dirname(f.relativePath)==='.'?'':path.dirname(f.relativePath);const ext=path.extname(f.name).toLowerCase(),kind=folder.split('/').some(x=>x==='课件'||x.toLowerCase()==='courseware')||['.ppt','.pptx'].includes(ext)?'courseware':'material';
         result.push({id:record.id,name:f.name,originalName:attachment?.name||f.name,relativePath:f.relativePath,path:f.relativePath,folder,category:folder,kind,mime:ext==='.pdf'?'application/pdf':attachment?.mime||mimeTypes[ext]||'application/octet-stream',attachmentId:attachment?.id||null,url:`/api/courses/${encodeURIComponent(course.id)}/sources/${record.id}/file`,size:f.size,modifiedAt:f.modifiedAt||null,uploadedAt:attachment?.createdAt||null,selected:selection[record.id]!==false});
       }return result;
@@ -617,7 +662,23 @@ export class LearningStore {
     const file=await this.safePath(course,relativePath),st=await fs.stat(file);if(!st.isFile())throw Error('资料不是文件。');
     return (await this.indexSources(course,[{relativePath,name:path.basename(relativePath),size:st.size,modifiedAt:st.mtime.toISOString(),identity:`${st.dev}:${st.ino}`}]))[0];
   }
-  async sourceById(course,id) {const s=await this._load(course);const record=s.sourceIndex?.find(x=>x.id===id);if(!record)return null;try{const source=await this.sourceForPath(course,record.relativePath);return source.id===id?source:null}catch(e){if(e.code==='ENOENT')return null;throw e}}
+  async sourceById(course,id) {
+    const key=JSON.stringify([this.coursePath(course),course.id,id]);
+    const fingerprint=async file=>{const st=await fs.stat(file);return [st.dev,st.ino,st.size,st.ctimeMs,st.mtimeMs].join(':')};
+    try{
+      const stateFile=await this.safePath(course,'.study-studio/state.json');
+      const stamp=await fingerprint(stateFile),entry=this.sourceCache.get(key);
+      if(entry?.stamp===stamp&&await fingerprint(await this.safePath(course,entry.source.relativePath))===entry.fileStamp)return {...entry.source};
+      const state=await this._load(course),record=state.sourceIndex?.find(x=>x.id===id);
+      if(!record)return null;
+      const fileStamp=await fingerprint(await this.safePath(course,record.relativePath));
+      const source=await this.sourceForPath(course,record.relativePath);
+      if(source.id!==id)return null;
+      if(this.sourceCache.size>=128)this.sourceCache.delete(this.sourceCache.keys().next().value);
+      this.sourceCache.set(key,{source:{...source},stamp,fileStamp});
+      return source;
+    }catch(e){if(e.code==='ENOENT')return null;throw e}
+  }
   async listWorkspace(course,{path:relative='',offset=0,limit=100}={}) {
     if(typeof relative!=='string'||relative.split(/[\\/]/).some(x=>x.startsWith('.')&&x!=='')||!Number.isInteger(offset)||offset<0||!Number.isInteger(limit)||limit<1||limit>200)throw Error('资料目录分页参数无效。');
     await this.initCourse(course);const dir=await this.safePath(course,relative),all=(await fs.readdir(dir,{withFileTypes:true})).filter(e=>!e.name.startsWith('.')&&!e.isSymbolicLink()&&(e.isFile()||e.isDirectory())).sort((a,b)=>a.name.localeCompare(b.name,'zh-CN'));
@@ -641,23 +702,59 @@ export class LearningStore {
     const src=await this.sourceForPath(course,relativePath);
     return {...await this.readFile(course,src.relativePath),sourceId:src.id,sourceName:src.name};
   }
-  async getReader(course) {
-    const s=await this._load(course);if(!s.reader)return null;const source=await this.sourceById(course,s.reader.sourceId);if(!source)return null;
-    const reader=await this._readerAt(course,source,s.reader.page,{clamp:true});
-    if(reader.page!==s.reader.page||reader.pages!==s.reader.pages){
-      let changed=false;await this._mutate(course,current=>{
-        if(current.reader?.sourceId!==s.reader.sourceId||current.reader.page!==s.reader.page)return;
-        current.reader={sourceId:reader.sourceId,page:reader.page,pages:reader.pages};
-        current.readingPositions ||= {};current.readingPositions[reader.sourceId]={page:reader.page};changed=true;
-      },{shouldSave:()=>changed,ensureTemplates:false});
+  async _progress(course){
+    const file=await this.safePath(course,'.study-studio/reading-progress.json');
+    try{
+      const handle=await fs.open(file,constants.O_RDONLY|constants.O_NOFOLLOW);
+      try{
+        const saved=JSON.parse(await handle.readFile('utf8'));
+        if(saved.courseId!==course.id)throw Error('该课程目录已属于另一课程，无法复用。');
+        if(saved.version!==1||!saved.readingPositions||typeof saved.readingPositions!=='object')throw Error('阅读进度格式无效。');
+        return saved;
+      }finally{await handle.close()}
+    }catch(e){
+      if(e.code!=='ENOENT')throw e;
+      const state=await this._load(course);
+      return {version:1,courseId:course.id,reader:state.reader||null,readingPositions:state.readingPositions||{}};
     }
-    return reader;
   }
-  async resolveReader(course,{sourceId,page}) {
+  async _updateProgress(course,operation){
+    const key=this.coursePath(course),previous=this.readerLocks.get(key)||Promise.resolve();
+    const task=previous.catch(()=>{}).then(async()=>{
+      const progress=await this._progress(course);
+      const {value,write}=await operation(progress);
+      if(write){
+        const file=await this.safePath(course,'.study-studio/reading-progress.json');
+        const tmp=file+'.'+randomUUID()+'.tmp';
+        try{
+          await fs.writeFile(tmp,JSON.stringify(progress),{flag:'wx',mode:0o600});
+          await fs.rename(tmp,file);
+        }catch(error){await fs.unlink(tmp).catch(()=>{});throw error}
+      }
+      return value;
+    });
+    this.readerLocks.set(key,task);
+    try{return await task}finally{if(this.readerLocks.get(key)===task)this.readerLocks.delete(key)}
+  }
+  async getReader(course) {
+    return this._updateProgress(course,async s=>{
+      if(!s.reader)return {value:null};
+      const source=await this.sourceById(course,s.reader.sourceId);
+      if(!source)return {value:null};
+      const reader=await this._readerAt(course,source,s.reader.page,{clamp:true});
+      const write=reader.page!==s.reader.page||reader.pages!==s.reader.pages;
+      if(write){
+        s.reader={sourceId:reader.sourceId,page:reader.page,pages:reader.pages};
+        s.readingPositions[reader.sourceId]={page:reader.page};
+      }
+      return {value:reader,write};
+    });
+  }
+  async resolveReader(course,{sourceId,page},progress) {
     if(sourceId===null)return null;
     if(typeof sourceId!=='string'||(page!==undefined&&(!Number.isInteger(page)||page<1)))throw Error('课件或页码无效。');
     const source=await this.sourceById(course,sourceId);if(!source)throw Error('课件不存在。');
-    if(page===undefined){const s=await this._load(course);const saved=s.readingPositions?.[sourceId]?.page??(s.reader?.sourceId===sourceId?s.reader.page:1);return this._readerAt(course,source,saved,{clamp:true});}
+    if(page===undefined){const s=progress||await this._progress(course);const saved=s.readingPositions?.[sourceId]?.page??(s.reader?.sourceId===sourceId?s.reader.page:1);return this._readerAt(course,source,saved,{clamp:true});}
     return this._readerAt(course,source,page);
   }
   async _readerAt(course,source,page,{clamp=false}={}) {
@@ -668,14 +765,13 @@ export class LearningStore {
     return {sourceId:source.id,page,pages,name:source.name,url:source.url,folder:source.folder,source};
   }
   async setReader(course,request) {
-    const reader=await this.resolveReader(course,request);
-    await this._mutate(course,s=>{
-      s.readingPositions ||= {};
+    return this._updateProgress(course,async s=>{
+      const reader=await this.resolveReader(course,request,s);
       if(s.reader)s.readingPositions[s.reader.sourceId]={page:s.reader.page};
       if(reader)s.readingPositions[reader.sourceId]={page:reader.page};
       s.reader=reader?{sourceId:reader.sourceId,page:reader.page,pages:reader.pages}:null;
+      return {value:reader,write:true};
     });
-    return reader;
   }
   async updateMemory(course,{operation,category,id,text,source,evidence}) {
     if(!['upsert','delete'].includes(operation)||!['preferences','courseRules'].includes(category)||typeof id!=='string'||! /^[\w.-]{1,100}$/.test(id)) throw Error('记忆操作无效。');
@@ -712,15 +808,23 @@ export class LearningStore {
       return {relativePath,kind:'text',text,truncated,...(!truncated?{version:digest(text)}:{}),warning:truncated?`提取文字超过 ${limit} 字符，已截断。`:null};
     }finally{await handle.close();}
   }
-  async readFile(course,relativePath,{limit=100000}={}) {
-    await this._load(course); const target=await this.safePath(course,relativePath); const st=await fs.stat(target);
+  async readFile(course,relativePath,{limit=100000,forIndex=false}={}) {
+    if(!forIndex)await this._load(course); const target=await this.safePath(course,relativePath); const st=await fs.stat(target);
     if (!st.isFile() || st.size>MAX_MATERIAL_BYTES) throw Error('文件不存在或超过 '+MATERIAL_SIZE_LABEL+'。');
     const ext=path.extname(target).toLowerCase();
     if (['.png','.jpg','.jpeg','.webp','.gif'].includes(ext)) return {relativePath,kind:'image',absolutePath:target,text:'',warning:null};
+    if(forIndex&&nativeTextExtensions.has(ext)){
+      const file=await fs.open(target,constants.O_RDONLY|constants.O_NOFOLLOW);
+      try{
+        const cap=16*1024*1024,bytes=Buffer.alloc(Math.min(cap,st.size));
+        const {bytesRead}=await file.read(bytes,0,bytes.length,0),truncated=bytesRead<st.size;
+        return {text:new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,bytesRead),{stream:truncated}),truncated};
+      }finally{await file.close()}
+    }
     const safeLimit=Number.isInteger(limit)?Math.max(1000,Math.min(500000,limit)):100000;
     if(nativeTextExtensions.has(ext))return this._nativeText(course,relativePath,safeLimit);
     const python=process.env.STUDY_EXTRACT_PYTHON || '/usr/bin/python3';
-    try { const {stdout}=await exec(python,['-B',extractor,target],{timeout:15000,maxBuffer:600000}); const result=JSON.parse(stdout); return {relativePath,kind:'text',...result}; } catch { return {relativePath,kind:'text',text:'',warning:'文本提取不可用；原文件仍然保留。'}; }
+    try { const {stdout}=await exec(python,['-B',extractor,target,...(forIndex?['--index']:[])],{timeout:forIndex?90000:15000,maxBuffer:forIndex?40*1024*1024:600000}); const result=JSON.parse(stdout); return {relativePath,kind:'text',...result}; } catch { return {relativePath,kind:'text',text:'',warning:'文本提取不可用；原文件仍然保留。'}; }
   }
   async writeWorkspaceFile(course,{path:inputPath,content,overwrite=false}) {
     if(typeof inputPath!=='string'||!inputPath.trim()||inputPath.length>400||inputPath.includes('\0')||inputPath.includes('\\')||/[\x00-\x1f]/.test(inputPath))throw Object.assign(Error('文件路径无效。'),{status:400});
@@ -752,7 +856,7 @@ export class LearningStore {
         await fs.writeFile(target,bytes,{flag:'wx',mode:0o600});
         const stat=await fs.stat(target),identity=`${stat.dev}:${stat.ino}`;
         let id=digest([course.id,'source',relativePath]);
-        if(s.sourceIndex.some(x=>x.id===id))id=digest([course.id,'source',randomUUID()]);
+        if(s.deletedSourceIds?.includes(id)||s.sourceIndex.some(x=>x.id===id))id=digest([course.id,'source',randomUUID()]);
         const record={id,relativePath,identity,attachmentId:null};
         s.sourceIndex.push(record);
         const ts=now();
@@ -804,7 +908,7 @@ export class LearningStore {
       }
       const stat=await fs.stat(target),identity=`${stat.dev}:${stat.ino}`;
       let id=digest([course.id,'source',relativePath]);
-      if(s.sourceIndex.some(x=>x.id===id))id=digest([course.id,'source',randomUUID()]);
+      if(s.deletedSourceIds?.includes(id)||s.sourceIndex.some(x=>x.id===id))id=digest([course.id,'source',randomUUID()]);
       s.sourceIndex.push({id,relativePath,identity,attachmentId:null});
       return id;
     });
@@ -836,12 +940,14 @@ export class LearningStore {
         mode=st.mode&0o777;
         current=await handle.readFile('utf8');
       }finally{await handle.close();}
-      if(digest(current)!==version)throw Object.assign(Error('文件已被其他操作修改，请重新读取后再保存。'),{status:409});
+      const hasBom=current.startsWith('\uFEFF');
+      if(hasBom&&bytes.length+3>MAX_AGENT_FILE_BYTES)throw Object.assign(Error('文件内容超过 500 KB 上限。'),{status:400});
+      if(digest(hasBom?current.slice(1):current)!==version)throw Object.assign(Error('文件已被其他操作修改，请重新读取后再保存。'),{status:409});
       const tmp=await this.safePath(course,`.study-studio/edit-${randomUUID()}.tmp`);
       try{
-        await fs.writeFile(tmp,bytes,{flag:'wx',mode:mode||0o600});
+        await fs.writeFile(tmp,hasBom?Buffer.concat([Buffer.from('\uFEFF'),bytes]):bytes,{flag:'wx',mode:mode||0o600});
         await this.safePath(course,relativePath);
-        if(digest(await fs.readFile(target,'utf8'))!==version)throw Object.assign(Error('文件已被其他操作修改，请重新读取后再保存。'),{status:409});
+        if(await fs.readFile(target,'utf8')!==current)throw Object.assign(Error('文件已被其他操作修改，请重新读取后再保存。'),{status:409});
         await fs.rename(tmp,target);
       }finally{await fs.rm(tmp,{force:true});}
       const nextStat=await fs.stat(target),identity=`${nextStat.dev}:${nextStat.ino}`;
@@ -888,7 +994,23 @@ export class LearningStore {
       return {removed:true,id};
     });
   }
-  async attachment(course,id) { await this.listSources(course); const s=await this._load(course); const info=s.attachments.find(x=>x.id===id); if (!info) throw Error('未找到附件。'); return {...info,absolutePath:await this.safePath(course,info.relativePath)}; }
+  async attachmentsById(course,ids,state) {
+    const current=state||await this._load(course);
+    const byId=new Map(current.attachments.map(a=>[a.id,a]));
+    return Promise.all(ids.map(async id=>{
+      const info=byId.get(id);
+      if(!info)throw Error('未找到附件。');
+      const absolutePath=await this.safePath(course,info.relativePath);
+      try{await fs.access(absolutePath)}
+      catch(error){
+        if(state||error.code!=='ENOENT'||info.scope==='chat')throw error;
+        await this.listSources(course);
+        return this.attachment(course,id,await this._load(course));
+      }
+      return {...info,absolutePath};
+    }));
+  }
+  async attachment(course,id,state) {return (await this.attachmentsById(course,[id],state))[0]}
   async _clearEmptyStagingParents(course,relativePath) {
     let folder=path.posix.dirname(relativePath);
     if(folder!=='待整理'&&!folder.startsWith('待整理/'))return;
@@ -965,14 +1087,21 @@ export class LearningStore {
     if(stat.isSymbolicLink()||!stat.isFile())throw Object.assign(Error('无效的资料文件。'),{status:400});
     await fs.unlink(target);
     await this._clearEmptyStagingParents(course,source.relativePath);
-    let attachmentId=source.attachmentId||null,closedReader=false;
+    let attachmentId=source.attachmentId||null;
+    const closedReader=await this._updateProgress(course,s=>{
+      const closed=s.reader?.sourceId===sourceId,write=closed||!!s.readingPositions[sourceId];
+      if(closed)s.reader=null;
+      delete s.readingPositions[sourceId];
+      return {value:closed,write};
+    });
     await this._mutate(course,s=>{
       const record=(s.sourceIndex||[]).find(x=>x.id===sourceId);
       if(record?.attachmentId)attachmentId=record.attachmentId;
+      (s.deletedSourceIds||=[]).push(sourceId);
       s.sourceIndex=(s.sourceIndex||[]).filter(x=>x.id!==sourceId);
       if(s.agentFiles)delete s.agentFiles[sourceId];
       if(s.sourceSelection)delete s.sourceSelection[sourceId];
-      if(s.reader?.sourceId===sourceId){s.reader=null;closedReader=true;}
+      if(s.reader?.sourceId===sourceId)s.reader=null;
       if(s.readingPositions)delete s.readingPositions[sourceId];
       if(attachmentId){
         s.attachments=(s.attachments||[]).filter(a=>a.id!==attachmentId);
@@ -996,9 +1125,15 @@ export class LearningStore {
   async _textTail(course,name,chars=20000) { const target=await this.safePath(course,name); const h=await fs.open(target,constants.O_RDONLY|constants.O_NOFOLLOW); try { const size=(await h.stat()).size, bytes=Math.min(size,chars*4), buffer=Buffer.alloc(bytes); const {bytesRead}=await h.read(buffer,0,bytes,size-bytes); return buffer.subarray(0,bytesRead).toString('utf8').slice(-chars); } finally { await h.close(); } }
   async addCourseNote(course,{text,source='',kind='AI 归纳（待核实）'}) { if (typeof text!=='string'||!text.trim()||text.length>20000) throw Error('记录内容无效。'); return this._mutate(course,async s=>{const entry={id:randomUUID(),text,source:String(source).slice(0,1000),kind:String(kind).slice(0,100),createdAt:now()}; await this._append(course,'课程重要信息.md',`\n## ${entry.createdAt} · ${entry.kind}\n\n${text}\n\n来源：${entry.source || '未注明'}\n`); return entry;}); }
   async recordTurn(course,{threadId,text}) { if(typeof threadId!=='string'||!threadId||typeof text!=='string'||!text.trim()||text.length>4000) throw Error('学习记录无效。'); return this._mutate(course,async s=>{ const entry={id:randomUUID(),threadId,text,createdAt:now(),kind:'learning_event'}; s.turns.push(entry); await this._append(course,'学习进度.md',`\n- ${entry.createdAt}：${text}\n`); return entry; }); }
-  async learning(course) {
-    const state=await this._load(course),[progress,importantInfo]=await Promise.all([this._nativeText(course,'学习进度.md'),this._nativeText(course,'课程重要信息.md')]);
-    return {items:state.items.map(item=>decorated(state,item)),attempts:state.attempts,canvases:state.canvases||[],categories:this._collectPracticeCategories(state),progress:progress.text,importantInfo:importantInfo.text,workspacePath:this.coursePath(course)};
+  async learning(course,{compact=false}={}) {
+    const state=await this._load(course),groups=studyGroups(state);
+    const data={compact,questionHistory:state.questionHistory,items:state.items.map(item=>decorated(state,item,groups,compact)),attempts:state.attempts,canvases:state.canvases||[],categories:this._collectPracticeCategories(state),workspacePath:this.coursePath(course)};
+    if(compact)return data;
+    return {...data,...await this.learningNotes(course)};
+  }
+  async learningNotes(course){
+    const [progress,importantInfo]=await Promise.all([this._nativeText(course,'学习进度.md'),this._nativeText(course,'课程重要信息.md')]);
+    return {progress:progress.text,importantInfo:importantInfo.text};
   }
   async contextSnapshot(course) {
     // A chat sent immediately after submission must not snapshot a queued write.
@@ -1021,9 +1156,9 @@ export class LearningStore {
       important=important.slice(-20000)+'\n课程要求当前版本在本轮结构记录中提供；完整更正历史可按需读取课程重要信息.md。';
     }else{try{important=await this._textTail(course,'课程重要信息.md')}catch(error){if(error.code!=='ENOENT')throw error;important=(await this._nativeText(course,'课程重要信息.md')).text;}}
     const questions=new Map(),attempts=s.attempts.slice(-12).map(attempt=>{
-      const question=s.items.find(item=>item.id===attempt.questionId);
-      if(question&&!questions.has(question.id))questions.set(question.id,{id:question.id,prompt:question.prompt,type:question.type,options:question.options,multiple:question.multiple,expected_answer:question.answer,acceptedAnswers:question.acceptedAnswers,rubric:question.rubric,explanation:question.explanation});
-      return {attemptId:attempt.id,questionId:question?.id||null,user_answer:attempt.answer,...(attempt.images?.length?{answer_images:attempt.images,image_content:'尚未查看图片；点评前必须读取本条作答的实际图片。'}:{}),grade:attempt.grade,hintUsed:attempt.hintUsed,revealed:attempt.revealed,feedback:attempt.feedback,createdAt:attempt.createdAt};
+      const question=questionForAttempt(s,attempt,s.items.find(item=>item.id===attempt.questionId)),key=attempt.questionId+"@"+(attempt.questionVersion||1);
+      if(question&&!questions.has(key))questions.set(key,{id:question.id,version:attempt.questionVersion||1,prompt:question.prompt,type:question.type,options:question.options,multiple:question.multiple,expected_answer:question.answer,acceptedAnswers:question.acceptedAnswers,rubric:question.rubric,explanation:question.explanation});
+      return {attemptId:attempt.id,questionVersion:attempt.questionVersion||1,questionId:question?.id||null,user_answer:attempt.answer,...(attempt.images?.length?{answer_images:attempt.images,image_content:'尚未查看图片；点评前必须读取本条作答的实际图片。'}:{}),grade:attempt.grade,hintUsed:attempt.hintUsed,revealed:attempt.revealed,feedback:attempt.feedback,createdAt:attempt.createdAt};
     });
     const reportIds=new Set((s.canvases||[]).filter(canvas=>canvas.lastReport).sort((a,b)=>Date.parse(b.lastReport.createdAt)-Date.parse(a.lastReport.createdAt)).slice(0,3).map(canvas=>canvas.id));
     const canvases=(s.canvases||[]).slice(-20).map(({id,title,savedAt,lastOpenedAt,lastReport})=>({id,title,savedAt,...(lastOpenedAt?{lastOpenedAt}:{}),...(lastReport&&reportIds.has(id)?{lastReport:{...lastReport,value:lastReport.value.slice(0,500),...(lastReport.value.length>500?{truncated:true}:{})}}:{})}));

@@ -116,6 +116,9 @@ jobs:
             check-import-state \
             check-chat-attachments \
             check-study-enhancements \
+            check-reading-position \
+            check-study-reliability \
+            check-studio-five \
             check-pdf-bookmarks
           do
             echo "Running scripts/${check}.mjs..."

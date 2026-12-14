@@ -1,0 +1,13 @@
+.review-analysis{font-size:12px;line-height:1.8;padding-top:6px;overflow-wrap:anywhere}
+.flash-ratings button.selected:disabled{opacity:1;color:#584433;background:#f6eee7;border-color:#c49676}
+.review-analysis summary{cursor:pointer}
+.review-analysis button[aria-pressed=true]{font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.study-inline-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:12px}
+.study-inline-tools button,.history-refs button,.reader-ref{background:transparent;color:inherit;border:0;font:inherit;cursor:pointer;padding:4px 6px;border-radius:6px}
+.study-inline-tools button:enabled:hover,.history-refs button:hover,.reader-ref:hover{background:color-mix(in srgb,currentColor 9%,transparent)}
+.study-inline-tools button:disabled{opacity:.45;cursor:default}
+.study-version-view{white-space:pre-wrap;overflow-wrap:anywhere;max-height:34vh;overflow:auto;padding:12px;border-radius:10px;background:color-mix(in srgb,currentColor 5%,transparent)}
+.failed-draft{justify-content:space-between;padding:5px 12px;overflow-wrap:anywhere}
+.failed-draft button,.doc-reader-notice .study-inline-tools button{text-decoration:underline}
+.history-refs button,.reader-ref{display:block;text-align:left;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;width:100%}
+.reader-ref{font-size:12px;opacity:.8;padding-inline:0;max-width:min(380px,100%)}

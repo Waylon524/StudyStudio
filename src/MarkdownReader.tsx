@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {BookOpen,Check,Code2,Copy,Download,FileText,ListTree,MessageSquareQuote,Pencil,RotateCcw,Save,X} from 'lucide-react'
+import {readDraft,writeDraft} from './drafts'
 import {Markdown} from './Markdown'
 import {useAnimatedPresence} from './AnimatedSidebar'
 import type {Source} from './CourseContextPanel'
@@ -46,6 +47,14 @@ export function MarkdownReader({courseId,source,revision=0,onClose,onOpenSource,
   const copyTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
 
   const docKey=`${courseId}:${source.id}:${source.relativePath}`
+  const draftKey='study-studio:note:'+courseId+':'+source.id
+  const viewKey=draftKey+':view'
+  useEffect(()=>{if(content!==null)writeDraft(viewKey,{viewMode,outlineOpen})},[viewKey,content,viewMode,outlineOpen])
+  const editing=useRef(false)
+  const baseVersion=useRef('')
+  const [conflict,setConflict]=useState(false)
+  const [compare,setCompare]=useState(false)
+  const [storageFailed,setStorageFailed]=useState(false)
   const downloadUrl=(source.url||`/api/courses/${encodeURIComponent(courseId)}/sources/${encodeURIComponent(source.id)}/file`)+'?download=1'
   const canEdit=Boolean(version)&&!truncated&&!SYSTEM_FILES.has(source.relativePath.toLowerCase())&&!source.relativePath.startsWith('待整理/')&&!source.relativePath.startsWith('课件/')
 
@@ -54,6 +63,8 @@ export function MarkdownReader({courseId,source,revision=0,onClose,onOpenSource,
   useEffect(()=>{
     const sameDoc=loadedKey.current===docKey
     if(!sameDoc){
+      editing.current=false
+      setConflict(false);setCompare(false)
       setContent(null);setVersion('');setDraft('');setWarning(null);setTruncated(false);setError('')
       setHeadings([]);setOutlineOpen(false);setViewMode('preview');setSelectedExcerpt('');setSavedFlag(false)
       setLoading(true)
@@ -72,9 +83,28 @@ export function MarkdownReader({courseId,source,revision=0,onClose,onOpenSource,
         if(controller.signal.aborted)return
         loadedKey.current=docKey
         const nextText=typeof data.text==='string'?data.text:''
+        const diskVersion=data.version||''
         setContent(nextText)
-        setVersion(typeof data.version==='string'?data.version:'')
-        if(!sameDoc||viewMode!=='edit')setDraft(nextText)
+        if(!sameDoc){
+          const previous=readDraft<{viewMode:string,outlineOpen:boolean}>(viewKey)
+          if(previous?.viewMode==='source')setViewMode('source')
+          if(previous?.outlineOpen)setOutlineOpen(true)
+          const saved=readDraft<{text:string;version:string}>(draftKey)
+          if(saved&&saved.text!==nextText){
+            editing.current=true
+            baseVersion.current=saved.version
+            setVersion(saved.version);setDraft(saved.text);setViewMode('edit')
+          }else if(saved)writeDraft(draftKey,null)
+          else if(previous?.viewMode==='edit'&&diskVersion&&!data.truncated&&!SYSTEM_FILES.has(source.relativePath.toLowerCase())&&!source.relativePath.startsWith('待整理/')&&!source.relativePath.startsWith('课件/')){
+            editing.current=true;baseVersion.current=diskVersion
+            setDraft(nextText);setVersion(diskVersion);setViewMode('edit')
+          }
+        }
+        if(editing.current){
+          setConflict(diskVersion!==baseVersion.current)
+        }else{
+          setVersion(diskVersion);setDraft(nextText);setConflict(false)
+        }
         setWarning(data.warning||null)
         setTruncated(Boolean(data.truncated))
         setError('')
@@ -130,8 +160,12 @@ export function MarkdownReader({courseId,source,revision=0,onClose,onOpenSource,
     }catch{}
   }
 
+  function clearSavedDraft(){
+    const stored=readDraft<{text:string;version:string}>(draftKey)
+    if(stored?.text===draft&&stored.version===version)writeDraft(draftKey,null)
+  }
   async function saveEdit(){
-    if(saving||!canEdit)return
+    if(saving||!canEdit||conflict)return
     setSaving(true);setError('');setSavedFlag(false)
     try{
       const res=await fetch(`/api/courses/${encodeURIComponent(courseId)}/files/write`,{
@@ -140,7 +174,10 @@ export function MarkdownReader({courseId,source,revision=0,onClose,onOpenSource,
         body:JSON.stringify({relativePath:source.relativePath,content:draft,version}),
       })
       const value=await res.json()
+      if(res.status===409){setConflict(true);setReloadCount(v=>v+1);return}
       if(!res.ok)throw new Error(value.error||tCurrent('doc.saveMdFailed'))
+      editing.current=false
+      clearSavedDraft()
       setContent(value.text)
       setVersion(value.version)
       setDraft(value.text)
@@ -155,8 +192,30 @@ export function MarkdownReader({courseId,source,revision=0,onClose,onOpenSource,
     }
   }
 
+  function cancelEdit(){
+    if(saving||((draft!==content||conflict)&&!window.confirm(t('draft.discard'))))return
+    editing.current=false;setConflict(false);setCompare(false);writeDraft(draftKey,null)
+    setDraft(content||'');setVersion('');setError('');setViewMode('preview');setReloadCount(n=>n+1)
+  }
+
+  async function saveCopy(){
+    if(saving)return
+    setSaving(true)
+    try{
+      const res=await fetch('/api/courses/'+encodeURIComponent(courseId)+'/notes',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({title:source.name.replace(/\.[^.]+$/,'')+' (2)',content:draft,folder:'笔记'})
+      })
+      const result=await res.json()
+      if(!res.ok)throw Error(result.error||tCurrent('doc.saveMdFailed'))
+      editing.current=false;clearSavedDraft();setViewMode('preview')
+      setConflict(false);setCompare(false);setError('');setReloadCount(v=>v+1)
+      onChanged?.();onOpenSource?.(result.sourceId)
+    }catch(err:any){setError(err.message)}finally{setSaving(false)}
+  }
   function startEdit(){
     if(!canEdit||content===null)return
+    editing.current=true; baseVersion.current=version
     setDraft(content)
     setError('')
     setSavedFlag(false)
@@ -183,8 +242,8 @@ export function MarkdownReader({courseId,source,revision=0,onClose,onOpenSource,
           :onAskAboutDocument&&viewMode!=='edit'&&<button type="button" className="doc-reader-pill-btn" onClick={()=>onAskAboutDocument(source)} title={t('doc.askMdTitle')}><MessageSquareQuote size={14}/><span>{t('doc.ask')}</span></button>}
         {viewMode==='edit'
           ?<>
-            <button type="button" className="doc-reader-pill-btn is-save" disabled={saving||!dirty} onClick={()=>void saveEdit()}><Save size={13}/><span>{saving?t('app.saving'):t('doc.saveEdit')}</span></button>
-            <button type="button" className="doc-reader-icon" aria-label={t('app.cancel')} title={t('app.cancel')} onClick={()=>{setDraft(content||'');setError('');setViewMode('preview')}}><X size={16}/></button>
+            <button type="button" className="doc-reader-pill-btn is-save" disabled={saving||!dirty||conflict||!canEdit} onClick={()=>void saveEdit()}><Save size={13}/><span>{saving?t('app.saving'):t('doc.saveEdit')}</span></button>
+            <button type="button" className="doc-reader-icon" aria-label={t('app.cancel')} title={t('app.cancel')} disabled={saving} onClick={cancelEdit}><X size={16}/></button>
           </>
           :<>
             {canEdit&&<button type="button" className="doc-reader-icon" aria-label={t('doc.editMd')} title={savedFlag?t('doc.savedEdit'):t('doc.editMd')} onClick={startEdit}>{savedFlag?<Check size={15}/>:<Pencil size={15}/>}</button>}
@@ -214,6 +273,16 @@ export function MarkdownReader({courseId,source,revision=0,onClose,onOpenSource,
         {loading&&content===null?<div className="doc-reader-status" role="status"><span className="spinner"/>{t('doc.openingMd')}</div>
         :error&&content===null?<div className="doc-reader-status is-error" role="alert"><p>{error}</p><button type="button" onClick={()=>setReloadCount(v=>v+1)}>{t('app.reload')}</button></div>
         :<div className={'doc-reader-sheet'+(viewMode==='edit'?' is-editing':'')}>
+          {storageFailed&&<div role="alert" className="doc-reader-notice is-warn">{t('draft.storage')}</div>}
+          {viewMode==='edit'&&(conflict||error)&&<div className="doc-reader-notice is-warn" role="alert">
+            {conflict&&t('draft.conflict')}
+            <div className="study-inline-tools">
+              <button type="button" onClick={()=>setCompare(v=>!v)} aria-expanded={compare}>{t('draft.compare')}</button>
+              <button type="button" disabled={saving} onClick={()=>void saveCopy()}>{t('draft.copy')}</button>
+              <button type="button" disabled={saving} onClick={cancelEdit}>{t('draft.reload')}</button>
+            </div>
+            {compare&&<pre className="study-version-view">{content}</pre>}
+          </div>}
           {error&&<div className="doc-reader-notice is-error" role="alert">{error}</div>}
           {(warning||truncated)&&<div className="doc-reader-notice is-warn" role="status">{warning||t('doc.mdTruncated')}</div>}
           {viewMode==='edit'
@@ -223,7 +292,7 @@ export function MarkdownReader({courseId,source,revision=0,onClose,onOpenSource,
               value={draft}
               spellCheck={false}
               disabled={saving}
-              onChange={e=>setDraft(e.target.value)}
+              onChange={e=>{const text=e.target.value;setDraft(text);setStorageFailed(!writeDraft(draftKey,text===content&&!conflict?null:{text,version:baseVersion.current}))}}
               onKeyDown={e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='s'){e.preventDefault();if(dirty)void saveEdit()}}}
             />
             :viewMode==='source'?<pre className="doc-reader-source"><code>{content||''}</code></pre>

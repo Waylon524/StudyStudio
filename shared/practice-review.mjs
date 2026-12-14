@@ -30,9 +30,9 @@ function attemptQuality(question, attempt) {
 }
 
 export function evaluateQuestionReview(question, allAttempts = [], nowMs = Date.now()) {
-  const attempts = (Array.isArray(question?.attempts) && question.attempts.length
+  const attempts = (Array.isArray(question?.attempts)
     ? question.attempts
-    : (allAttempts || []).filter(a => a && a.questionId === question?.id)
+    : (allAttempts || []).filter(a => a && a.questionId === question?.id && (a.questionVersion||1)===(question.version||1))
   ).slice().sort((a, b) => Date.parse(a.createdAt || '') - Date.parse(b.createdAt || ''));
 
   const revealedBefore = Array.isArray(question?.reveals) && question.reveals.length > 0;
@@ -59,7 +59,10 @@ export function evaluateQuestionReview(question, allAttempts = [], nowMs = Date.
     if (q === null) continue;
     const ts = Date.parse(attempt.createdAt || '');
     if (Number.isFinite(ts)) lastGradedAt = ts;
-    if (q < 3) {
+    if (q === 3) {
+      reps = 0;
+      intervalDays = 1;
+    } else if (q < 3) {
       reps = 0;
       intervalDays = 0;
     } else {
@@ -103,7 +106,7 @@ export function evaluateQuestionReview(question, allAttempts = [], nowMs = Date.
   }
 
   const nextReviewAt = lastGradedAt !== null ? lastGradedAt + intervalDays * DAY_MS : null;
-  const isDue = isMistake || (nextReviewAt !== null && nextReviewAt <= nowMs);
+  const isDue = !latestPending && (nextReviewAt === null ? isMistake : nextReviewAt <= nowMs);
 
   return {
     mastery,
@@ -141,6 +144,33 @@ export function summarizeUnitMastery(items = [], attempts = [], nowMs = Date.now
   }
 
   return { overall, units: [...byUnit.values()] };
+}
+
+// Report independent results separately from assisted work and self-assessment.
+// Only the current version contributes to the dashboard and future workload.
+export function reviewAnalytics(items,now=Date.now()){
+  const bucket=()=>({total:0,independent:0,correct:0,assisted:0,self:0,pending:0});
+  const week=bucket(),month=bucket(),weak=new Map();
+  let upcoming=0;
+  for(const item of items){
+    const review=evaluateQuestionReview(item,[],now);
+    if(!review.isDue&&review.nextReviewAt>now&&review.nextReviewAt<=now+7*DAY_MS)upcoming++;
+    const topic=item.knowledgePoint||item.unit;
+    if(topic&&review.isMistake)weak.set(topic,(weak.get(topic)||0)+1);
+    for(const a of item.attempts||[]){
+      const age=now-Date.parse(a.createdAt);
+      if(!(age>=0&&age<30*DAY_MS))continue;
+      for(const row of age<7*DAY_MS?[week,month]:[month]){
+        row.total++;
+        const correct=feedbackCorrect(a);
+        if(item.type==='flashcard'||a.grade?.status==='self_assessed')row.self++;
+        else if(correct===null)row.pending++;
+        else if(a.revealed||a.hintUsed)row.assisted++;
+        else {row.independent++;if(correct)row.correct++}
+      }
+    }
+  }
+  return {week,month,upcoming,weak:[...weak].sort((a,b)=>b[1]-a[1]).slice(0,3)};
 }
 
 function formatAnswerText(question, isEn = false) {

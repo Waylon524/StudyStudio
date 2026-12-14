@@ -41,6 +41,9 @@ export function summarizeUnitMastery(
   nowMs?: number
 ): { overall: MasteryCounts; units: UnitMasterySummary[] }
 
+type ReviewPeriod={total:number;independent:number;correct:number;assisted:number;self:number;pending:number}
+export function reviewAnalytics(items:readonly StudyQuestion[],now?:number):{week:ReviewPeriod;month:ReviewPeriod;upcoming:number;weak:Array<[string,number]>}
+
 export function exportAnkiTsv(
   items: readonly StudyQuestion[],
   options?: { courseName?: string; locale?: string }

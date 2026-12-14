@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react'
 import {AlertCircle,Archive,ArrowUpRight,BookOpen,ChevronRight,FilePenLine,FolderOpen,Plus,RotateCcw,Save,X} from 'lucide-react'
+import {CourseBackup} from './CourseBackup'
 import {CourseAvatar} from './CourseAvatar'
 import {useI18n} from './i18n'
 import {formatBytes,type ManagedCourse} from './settings-types'
@@ -156,6 +157,7 @@ export function SettingsCourses({courses,activeCourseId,conversationBusy,loading
    </button>
   </div>
 
+  <CourseBackup courses={courses} current={activeCourseId} busy={conversationBusy||!!pending||loading} onChanged={()=>onChanged?.(activeCourseId)}/>
   {adding&&<form className="sc-create-card" onSubmit={handleCreate}>
    <input
     ref={nameInput}

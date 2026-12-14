@@ -18,7 +18,7 @@ type SourceDetail={text?:string;content?:string;preservedText?:string;preservedt
 type PendingImport={jobId:string;attachmentId:string;sourceId?:string;name:string;relativePath:string;status:'needs_review'|'failed';reason:string}
 type SearchHit={sourceId:string;name:string;relativePath:string;folder:string;kind:'courseware'|'material';mime?:string;page?:number;snippet:string}
 type FolderNode={path:string;name:string;children:FolderNode[];sources:Source[]}
-type Props={courseId:string;revision?:number;tab:PanelTab;onTabChange:(tab:PanelTab)=>void;onUpload:(target:'sources'|'courseware')=>void;onManageMaterials?:()=>void;onManagePractice?:()=>void;uploadInProgress?:boolean;skippedCourseware?:string[];onOpenCourseware:(source:Source,page?:number)=>void;onOpenDocument:(source:Source,page?:number)=>void;onOpenCanvas?:(canvas:CanvasSpec,meta?:OpenCanvasMeta)=>void;onOpenPracticeDeck?:(mode:PracticeDeckMode,unit?:string)=>void;onOpenCourseEvent?:(courseId:string,sourceId?:string,page?:number)=>void;onSourcesLoaded?:(sources:Source[])=>void;onAskAgent:(text:string)=>void;onDraftMessage?:(text:string)=>void;onChanged?:()=>void;renderMarkdown?:(text:string)=>ReactNode;focusSourceId?:string|null;focusSourcePage?:number|null;currentSourceId?:string|null}
+type Props={courseId:string;revision?:number;learningRevision?:number;tab:PanelTab;onTabChange:(tab:PanelTab)=>void;onUpload:(target:'sources'|'courseware')=>void;onManageMaterials?:()=>void;onManagePractice?:()=>void;uploadInProgress?:boolean;skippedCourseware?:string[];onOpenCourseware:(source:Source,page?:number)=>void;onOpenDocument:(source:Source,page?:number)=>void;onOpenCanvas?:(canvas:CanvasSpec,meta?:OpenCanvasMeta)=>void;onAnalytics?:()=>void;onOpenPracticeDeck?:(mode:PracticeDeckMode,unit?:string)=>void;onOpenCourseEvent?:(courseId:string,sourceId?:string,page?:number)=>void;onSourcesLoaded?:(sources:Source[])=>void;onAskAgent:(text:string)=>void;onDraftMessage?:(text:string)=>void;onChanged?:()=>void;renderMarkdown?:(text:string)=>ReactNode;focusSourceId?:string|null;focusSourcePage?:number|null;currentSourceId?:string|null}
 
 async function request(path:string,body?:unknown,signal?:AbortSignal){
  const response=await fetch(path,body===undefined?{signal}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal})
@@ -61,7 +61,7 @@ function buildTree(sources:Source[],folders:CourseFolder[],naturalNames:Intl.Col
  sort(root);return root
 }
 
-export const CourseContextPanel=memo(function CourseContextPanel({courseId,revision,tab,onTabChange,onUpload,onManageMaterials,onManagePractice,uploadInProgress,skippedCourseware,onOpenCourseware,onOpenDocument,onOpenCanvas,onOpenPracticeDeck,onOpenCourseEvent,onSourcesLoaded,onAskAgent,onDraftMessage,onChanged,renderMarkdown,focusSourceId,focusSourcePage,currentSourceId}:Props){
+export const CourseContextPanel=memo(function CourseContextPanel({courseId,revision,learningRevision,tab,onTabChange,onUpload,onManageMaterials,onManagePractice,uploadInProgress,skippedCourseware,onOpenCourseware,onOpenDocument,onOpenCanvas,onAnalytics,onOpenPracticeDeck,onOpenCourseEvent,onSourcesLoaded,onAskAgent,onDraftMessage,onChanged,renderMarkdown,focusSourceId,focusSourcePage,currentSourceId}:Props){
  const {t,collator,folderDisplayName}=useI18n()
  const [sources,setSources]=useState<Source[]>([]),[folders,setFolders]=useState<CourseFolder[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[busy,setBusy]=useState(false),[refresh,setRefresh]=useState(0)
  const [openedId,setOpenedId]=useState<string|null>(null),[detail,setDetail]=useState<SourceDetail|null>(null),[reading,setReading]=useState(false),[readError,setReadError]=useState(''),[focusUnavailable,setFocusUnavailable]=useState('')
@@ -70,6 +70,7 @@ export const CourseContextPanel=memo(function CourseContextPanel({courseId,revis
  const [searchMode,setSearchMode]=useState<'name'|'content'>('name')
  const [contentHits,setContentHits]=useState<SearchHit[]>([])
  const [searchingContent,setSearchingContent]=useState(false)
+ const [incomplete,setIncomplete]=useState<string[]>([])
  const [contentSearchError,setContentSearchError]=useState('')
  const activeCourse=useRef(courseId),sourceRequest=useRef(0),readRequest=useRef(0),lastFocus=useRef(''),mutation=useRef(false),reader=useRef<HTMLElement|null>(null)
  const render=renderMarkdown||((text:string)=><div style={{whiteSpace:'pre-wrap'}}>{text}</div>)
@@ -96,9 +97,9 @@ export const CourseContextPanel=memo(function CourseContextPanel({courseId,revis
   if(!q){setContentHits([]);setSearchingContent(false);setContentSearchError('');return}
   const controller=new AbortController()
   const timer=setTimeout(()=>{
-   setSearchingContent(true);setContentSearchError('')
+   setSearchingContent(true);setContentSearchError('');setIncomplete([])
    request(base+'/search?q='+encodeURIComponent(q)+'&limit=30',undefined,controller.signal)
-    .then(value=>{if(!controller.signal.aborted)setContentHits(Array.isArray(value.results)?value.results:[])})
+    .then(value=>{if(!controller.signal.aborted){setContentHits(Array.isArray(value.results)?value.results:[]);setIncomplete(value.incomplete||[])}})
     .catch(err=>{if(err.name!=='AbortError'&&!controller.signal.aborted){setContentHits([]);setContentSearchError(err.message||tCurrent('sidebar.readFailed'))}})
     .finally(()=>{if(!controller.signal.aborted)setSearchingContent(false)})
   },260)
@@ -217,7 +218,7 @@ export const CourseContextPanel=memo(function CourseContextPanel({courseId,revis
    </div>
   </header>
   <div className="context-panel-body" role="tabpanel" aria-label={activeTabLabel}>
-   {tab==='schedule'?<div className="context-daily">{error&&<p className="context-error" role="alert">{error}</p>}<CourseSchedule courseId={courseId} revision={revision} onChanged={onChanged} onOpenSource={(id,page)=>{const source=sources.find(item=>item.id===id);if(source)void openSource(source,page);else setError(t('sidebar.sourceRemoved'))}} onOpenCourseEvent={onOpenCourseEvent}/><CourseRequirements courseId={courseId} revision={revision} refresh={refresh} onAskAgent={onAskAgent} onDraftMessage={onDraftMessage} onOpenSource={(id,page)=>{const source=sources.find(item=>item.id===id);if(source)void openSource(source,page);else setError(t('sidebar.sourceRemoved'))}}/></div>:tab==='learning'?<LearningArea courseId={courseId} revision={revision} onAskAgent={onAskAgent} onOpenCanvas={onOpenCanvas} onOpenPracticeDeck={onOpenPracticeDeck} onManagePractice={onManagePractice} onChanged={onChanged} renderMarkdown={renderMarkdown} compact/>:showPreview&&opened?<section className="context-source-reader" ref={reader}>
+   {tab==='schedule'?<div className="context-daily">{error&&<p className="context-error" role="alert">{error}</p>}<CourseSchedule courseId={courseId} revision={revision} onChanged={onChanged} onOpenSource={(id,page)=>{const source=sources.find(item=>item.id===id);if(source)void openSource(source,page);else setError(t('sidebar.sourceRemoved'))}} onOpenCourseEvent={onOpenCourseEvent}/><CourseRequirements courseId={courseId} revision={revision} refresh={refresh} onAskAgent={onAskAgent} onDraftMessage={onDraftMessage} onOpenSource={(id,page)=>{const source=sources.find(item=>item.id===id);if(source)void openSource(source,page);else setError(t('sidebar.sourceRemoved'))}}/></div>:tab==='learning'?<LearningArea courseId={courseId} revision={learningRevision} onAskAgent={onAskAgent} onOpenCanvas={onOpenCanvas} onAnalytics={onAnalytics} onOpenPracticeDeck={onOpenPracticeDeck} onManagePractice={onManagePractice} renderMarkdown={renderMarkdown} compact/>:showPreview&&opened?<section className="context-source-reader" ref={reader}>
     <button className="context-back" onClick={closePreview}><ArrowLeft size={13}/>{isCourseware?t('sidebar.backToCourseware'):t('sidebar.backToMaterials')}</button>
     <div className="context-reader-heading">{openedVisual&&<span className={'context-document-icon is-'+openedVisual.tone}>{openedVisual.icon}</span>}<h2>{opened.name}</h2></div>
     {isSlides(opened)?<div className="context-format-note"><Presentation size={24}/><p>{t('sidebar.slidesConvertNote')}</p><button className="context-text-button" disabled={uploadInProgress} onClick={()=>onUpload('courseware')}><Upload size={14}/>{t('sidebar.uploadPdfCourseware')}</button></div>:<>
@@ -249,6 +250,7 @@ export const CourseContextPanel=memo(function CourseContextPanel({courseId,revis
     {importError&&<div className="context-error" role="alert">{importError}</div>}
     {error&&<div className="context-error" role="alert">{error}</div>}{focusUnavailable&&<div className="context-error" role="alert">{focusUnavailable}</div>}
     {searchMode==='content'&&normalizedQuery?<>
+     {incomplete.length>0&&<details className="context-error"><summary>{t('search.partial',{count:incomplete.length})}</summary>{incomplete.join(' · ')}</details>}
      {searchingContent?<div className="context-loading"><span className="spinner"/>{t('sidebar.searchingContent')}</div>
      :contentSearchError?<div className="context-error" role="alert">{contentSearchError}</div>
      :contentHits.length===0?<div className="context-filter-empty"><p>{t('sidebar.noContentMatches')}</p><button type="button" onClick={()=>setFilterText('')}>{t('sidebar.clearFilter')}</button></div>

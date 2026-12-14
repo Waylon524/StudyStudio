@@ -6,6 +6,8 @@ export type StudyAnswerImage = { id:string; name:string; mime:string; size:numbe
 export type StudyAttempt = {
   id: string
   questionId: string
+  questionVersion?:number
+  sequence?:number
   answer: StudyAnswer
   images?: StudyAnswerImage[]
   hintUsed?: boolean
@@ -16,6 +18,9 @@ export type StudyAttempt = {
 }
 export type PracticeCategory = { unit: string; knowledgePoint: string }
 export type StudyQuestion = {
+  version?:number
+  previousAttempts?:StudyAttempt[]
+  priorVersions?:Record<number,StudyQuestion>
   id?: string
   sourceId?: string
   setId?: string
@@ -46,6 +51,8 @@ export type UIBlock = {type: string; id?:string; html?:string; height?:number; l
 export type StudySpec = { id?: string; title?: string; items: StudyQuestion[]; blocks?: UIBlock[] }
 export type StudyRenderEntry = { itemId: string; spec: StudySpec }
 export type LearningData = {
+  compact?:boolean
+  questionHistory?:Record<string,Record<number,StudyQuestion>>
   items: StudyQuestion[]
   attempts: StudyAttempt[]
   canvases?: SavedCanvas[]

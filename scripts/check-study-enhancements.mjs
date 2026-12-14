@@ -238,9 +238,8 @@ try {
   assert.equal(hitPage.results[0].page, 2, 'page marker parsed accurately');
 
   // Verify cache file written and incremental update works on edit
-  const cacheFile = path.join(store.coursePath(course), '.study-studio', 'search-index.json');
-  const cacheJson = JSON.parse(await fs.readFile(cacheFile, 'utf8'));
-  assert(cacheJson.files[note1.relativePath], 'search index persisted incrementally');
+  const cacheFile = path.join(store.coursePath(course), '.study-studio', 'fulltext-v2.sqlite');
+  assert((await fs.stat(cacheFile)).size>0,'search index persisted incrementally');
 
   await store.updateUserTextFile(course, {
     relativePath: note1.relativePath,

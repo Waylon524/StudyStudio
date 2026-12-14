@@ -44,9 +44,20 @@ function parseResult(value, allowedIds) {
 
 /** Background semantic organization. Only the attachment IDs in a job may move. */
 export class ImportOrganizer {
-  constructor({store,classify,onUpdate=()=>{}}) {
+  constructor({store,classify,onUpdate=()=>{},canMove=()=>true}) {
     if (!store || typeof classify !== 'function') throw Error('缺少资料整理服务。');
-    this.store=store; this.classify=classify; this.onUpdate=onUpdate; this.queues=new Map(); this.scheduled=new Set(); this.fileChanges=new Map();
+    this.store=store; this.classify=classify; this.canMove=canMove; this.onUpdate=onUpdate; this.queues=new Map(); this.scheduled=new Set(); this.fileChanges=new Map();
+  }
+  async _backgroundChange(course,move){
+    for(;;){
+      while(!this.canMove(course))await new Promise(resolve=>setTimeout(resolve,200));
+      const done=await this._withFileChange(course,async()=>{
+        if(!this.canMove(course))return false;
+        await move();
+        return true;
+      });
+      if(done)return;
+    }
   }
   async _withFileChange(course,change) {
     const previous=this.fileChanges.get(course.id)||Promise.resolve();
@@ -244,7 +255,7 @@ export class ImportOrganizer {
       }
       let items=[...done.values()];
       for(const attachment of attachments){
-        await this._withFileChange(course,async()=>{
+        await this._backgroundChange(course,async()=>{
         const currentState=await this.store._load(course),currentAttachment=currentState.attachments.find(a=>a.id===attachment.attachmentId);
         if(!currentAttachment){
           items.push({attachmentId:attachment.attachmentId,status:'completed',resolution:'removed',reason:'文件已被用户移除。'});
@@ -262,7 +273,7 @@ export class ImportOrganizer {
         const reason=!contentAvailable?'未能读取可供判断的内容，原文件已保留，待进一步确认。':!proposed?'未获得明确分类，待进一步确认。':proposed.reason.trim();
         let item={attachmentId:attachment.attachmentId,category,reason,status:unknown?'needs_review':'completed',relativePath:attachment.relativePath};
         try {
-          const current=await this.store.attachment(course,attachment.attachmentId),stat=await fs.stat(current.absolutePath);
+          const current=await this.store.attachment(course,attachment.attachmentId,currentState),stat=await fs.stat(current.absolutePath);
           if(current.relativePath!==attachment.relativePath || stat.size!==attachment.fileVersion.size || stat.mtimeMs!==attachment.fileVersion.mtimeMs || stat.ino!==attachment.fileVersion.ino){
             item={...item,status:'needs_review',relativePath:current.relativePath,reason:'资料在整理期间已被移动或修改，已保留当前位置。'};
           }else{

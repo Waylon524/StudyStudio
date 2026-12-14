@@ -18,6 +18,9 @@ GlobalWorkerOptions.workerSrc = workerUrl
 export type PdfReaderSource = { id:string; name:string; url:string }
 export type PdfTextSelection = {sourceId:string;page:number;text:string}
 export type PdfReaderProps = {
+  workspaceKey?:string
+  toolsHost?:HTMLDivElement|null
+  quote?:string
   courseId:string
   source:PdfReaderSource
   page:number
@@ -50,7 +53,7 @@ export function PdfReader(props:PdfReaderProps) {
 }
 
 /** One canvas per render avoids overlapping PDF.js operations during fast page changes. */
-function DocumentReader({courseId,source,page,onPageChange,onClose,onReaderError,onTextSelectionChange,textSelectionReset=0,onAskSelection,onFocusQuestion,onRegionSelectionChange,regionSelection,keyboardEnabled=true,annotationReadOnly=false,annotationUpdates,outlineUpdates}:PdfReaderProps) {
+function DocumentReader({toolsHost,courseId,source,page,onPageChange,onClose,onReaderError,onTextSelectionChange,textSelectionReset=0,onAskSelection,onFocusQuestion,onRegionSelectionChange,regionSelection,keyboardEnabled=true,annotationReadOnly=false,annotationUpdates,outlineUpdates}:PdfReaderProps) {
   const {locale,t}=useI18n()
   const [document,setDocument] = useState<PDFDocumentProxy|null>(null)
   const [pages,setPages] = useState(0)
@@ -483,15 +486,18 @@ function DocumentReader({courseId,source,page,onPageChange,onClose,onReaderError
     setNavigation(value=>value===mode?null:mode)
   }
 
-  return <section className="pdf-reader" ref={readerRef} aria-label={t('pdf.readingAria',{name:source.name})}>
+  const controls=(
     <header className="pdf-reader-header">
-      <strong className="pdf-reader-title" title={source.name}>{source.name}</strong>
+      {!toolsHost&&<strong className="pdf-reader-title" title={source.name}>{source.name}</strong>}
       {stagedTextSelection&&onTextSelectionChange
         ?<button type="button" className="pdf-reader-selection-ask" onPointerDown={event=>event.preventDefault()} onClick={quoteStagedTextSelection} title={t('doc.quoteSelectionTitle')}>{t('doc.quoteSelection')}</button>
         :onAskSelection&&<button type="button" className="pdf-reader-selection-ask" onPointerDown={event=>event.preventDefault()} onClick={onAskSelection}>{regionSelection?.sourceId===source.id&&regionSelection.page===actualPage?t('pdf.askRegion'):t('pdf.askSelection')}</button>}
       <a className="pdf-reader-icon" href={source.url} download={source.name} aria-label={t('pdf.downloadNamed',{name:source.name})} title={t('pdf.downloadNamed',{name:source.name})}><Download size={17}/></a>
-      <button type="button" className="pdf-reader-icon" onClick={onClose} aria-label={t('pdf.closeReader')} title={t('pdf.closeReader')}><X size={18}/></button>
+      {!toolsHost&&<button type="button" className="pdf-reader-icon" onClick={onClose} aria-label={t('pdf.closeReader')} title={t('pdf.closeReader')}><X size={18}/></button>}
     </header>
+  )
+  return <section className="pdf-reader" ref={readerRef} aria-label={t('pdf.readingAria',{name:source.name})}>
+    {toolsHost?createPortal(controls,toolsHost):controls}
     <div className="pdf-reader-body">
       {document&&<ReaderNavigation mode={navigation} document={document} pages={pages} currentPage={actualPage} outline={outline} outlineGeneration={outlineGeneration} onRequestRegenerateOutline={()=>setConfirmRegenerateOpen(true)} onDismissOutlineError={()=>setOutlineGeneration(prev=>({...prev,error:null}))} onNavigate={navigate} onNavigateOutline={navigateOutline}/>}
     <div className={'pdf-reader-stage' +(dragging?' is-dragging':'')} ref={stageRef} tabIndex={0} aria-label={t('pdf.stageAria')} aria-busy={loading} title={t('pdf.stageTitle')} onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}>

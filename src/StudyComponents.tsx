@@ -90,7 +90,7 @@ function AnswerImageGallery({images,compact=false}:{images:StudyAnswerImage[];co
  if(!images.length)return null
  return <div className={'study-answer-images'+(compact?' is-compact':'')} aria-label={t('study.savedImagesAria')}>{images.map((image,index)=><button type="button" className={'study-answer-image'+(expanded===image.id?' is-expanded':'')} key={image.id} aria-label={expanded===image.id?t('study.shrinkImage',{n:index+1,name:image.name}):t('study.expandImage',{n:index+1,name:image.name})} aria-expanded={expanded===image.id} onClick={()=>setExpanded(expanded===image.id?null:image.id)}><img src={image.url} alt={t('study.savedImageAlt',{n:index+1,name:image.name})} loading="lazy"/></button>)}</div>
 }
-export function latestFor(question:StudyQuestion,attempts?:StudyAttempt[]) {return question.latestAttempt||question.attempts?.at(-1)||(attempts?indexedLatestAttempt(attempts,question.id):null)||null}
+export function latestFor(question:StudyQuestion,attempts?:StudyAttempt[]) {return question.attempts?question.attempts.at(-1)||null:question.latestAttempt||(attempts?indexedLatestAttempt(attempts,question.id):null)||null}
 export function CanvasCard({canvas,savedCanvas,layout}:{canvas:CanvasSpec;savedCanvas?:SavedCanvas;layout?:'regular'|'wide'}){
   const context=useStudyContext(),{data}=useCourseLearning(context.courseId,context.revision)
   const [local,setLocal]=useState<SavedCanvas|null>(null)
@@ -112,27 +112,32 @@ function CanvasBlock({block,disabled,layout}:{block:UIBlock;disabled:boolean;lay
   try{return <CanvasCard canvas={validateCanvasSpec(block)} layout={layout||block.layout}/>}
   catch{return <p className="study-component-error" role="alert">{t('study.canvasInvalid')}</p>}
 }
-type QuestionCardProps={question:StudyQuestion;number?:number;disabled?:boolean;latestAttempt?:StudyAttempt|null;renderMarkdown?:(text:string)=>React.ReactNode;onSaved?:()=>void;onAskAgent?:(text:string)=>void}
-export const QuestionCard=memo(function QuestionCard(props:QuestionCardProps){const context=useStudyContext();return <QuestionCardBody key={(context.courseId||'')+':'+(props.question.id||props.question.prompt)} {...props}/>})
-function QuestionCardBody({question,number,disabled=false,latestAttempt,renderMarkdown,onSaved}:QuestionCardProps) {
+import {readDraft,writeDraft} from './drafts'
+type QuestionCardProps={reviewId?:string;question:StudyQuestion;number?:number;disabled?:boolean;latestAttempt?:StudyAttempt|null;renderMarkdown?:(text:string)=>React.ReactNode;onSaved?:()=>void;onAskAgent?:(text:string)=>void}
+export const QuestionCard=memo(function QuestionCard(props:QuestionCardProps){const context=useStudyContext();return <QuestionCardBody key={(props.reviewId||'')+':'+(context.courseId||'')+':'+(props.question.id||props.question.prompt)+':'+(props.question.version||1)} {...props}/>})
+function QuestionCardBody({question,reviewId:deckReviewId,number,disabled=false,latestAttempt,renderMarkdown,onSaved}:QuestionCardProps) {
   const {locale,t,questionTypeLabel,formatDateTime}=useI18n()
   const context=useStudyContext(),q=question
   const render=renderMarkdown||context.renderMarkdown||((text:string)=><span style={{whiteSpace:'pre-wrap'}}>{text}</span>)
   const latest=latestAttempt===undefined?latestFor(q):latestAttempt
-  const [answer,setAnswer]=useState<StudyAnswer>(q.multiple?[]:'')
+  const keyDraft='study-studio:answer:'+context.courseId+':'+q.id+':'+(q.version||1)+':'+(deckReviewId||'chat')
+  const [saved]=useState(()=>q.id?readDraft<{answer:StudyAnswer,images:StudyAnswerImage[],reviewId:string,revealed:boolean,retry:boolean,latest?:string,request?:{key:string,id:string}}>(keyDraft):null)
+  const draft=saved?.latest===latest?.id?saved:null
+  const [answer,setAnswer]=useState<StudyAnswer>(draft?.answer??(q.multiple?[]:''))
   const [localAttempt,setLocalAttempt]=useState<StudyAttempt|null>(null)
-  const [reveal,setReveal]=useState(false),[everRevealed,setEverRevealed]=useState(Boolean(q.reveals?.length)),[retry,setRetry]=useState(false)
+  const [reveal,setReveal]=useState(false),[everRevealed,setEverRevealed]=useState(!!draft?.revealed),[retry,setRetry]=useState(!!draft?.retry)
   const [saving,setSaving]=useState(false),[error,setError]=useState(''),[history,setHistory]=useState(false)
-  const [imageDrafts,setImageDrafts]=useState<AnswerImageDraft[]>([]),[draggingImages,setDraggingImages]=useState(false)
-  const imageDraftsRef=useRef<AnswerImageDraft[]>([]),imageInput=useRef<HTMLInputElement|null>(null),uploadRequests=useRef(new Set<AbortController>()),alive=useRef(true)
-  const submissionRef=useRef<{key:string;id:string}|null>(null)
+  const [imageDrafts,setImageDrafts]=useState<AnswerImageDraft[]>(()=>draft?.images.map(image=>({key:image.id,name:image.name,url:image.url,status:'ready',image,file:new File([],image.name)}))||[]),[draggingImages,setDraggingImages]=useState(false)
+  const imageDraftsRef=useRef<AnswerImageDraft[]>(imageDrafts),imageInput=useRef<HTMLInputElement|null>(null),uploadRequests=useRef(new Set<AbortController>()),alive=useRef(true)
+  const [reviewId]=useState(()=>deckReviewId||draft?.reviewId||crypto.randomUUID())
+  const submissionRef=useRef<{key:string;id:string}|null>(draft?.request||null)
   // A switched-away view cannot delete photos while their submit may commit.
   // Keep protection after an ambiguous network error until an idempotent retry.
   const submittedImageIds=useRef(new Set<string>())
   const currentLocal=localAttempt&&latest?.id===localAttempt.id?latest:localAttempt
   const attempt=retry?currentLocal:currentLocal||latest
   const displayAnswer=attempt?.answer??answer
-  const revealVisible=reveal||Boolean(attempt&&attempt.grade?.status!=='pending_feedback'&&q.type!=='flashcard')||Boolean(q.reveals?.length)
+  const revealVisible=reveal||Boolean(attempt&&attempt.grade?.status!=='pending_feedback'&&q.type!=='flashcard')
   const locked=disabled||saving||!context.courseId||!q.id
   const imageBusy=imageDrafts.some(image=>image.status==='uploading'),imageFailed=imageDrafts.some(image=>image.status==='failed')
   const imageBase='/api/courses/'+encodeURIComponent(context.courseId||'')+'/answer-images'
@@ -142,24 +147,31 @@ function QuestionCardBody({question,number,disabled=false,latestAttempt,renderMa
   function disposeImages(images:AnswerImageDraft[],removeRemote:boolean){for(const image of images){URL.revokeObjectURL(image.url);if(removeRemote&&image.image&&!submittedImageIds.current.has(image.image.id))discardRemote(image.image)}}
   function setDrafts(update:(images:AnswerImageDraft[])=>AnswerImageDraft[]){const next=update(imageDraftsRef.current);imageDraftsRef.current=next;if(alive.current)setImageDrafts(next)}
   function clearImages(removeRemote=true){const previous=imageDraftsRef.current;imageDraftsRef.current=[];disposeImages(previous,removeRemote);if(alive.current){setImageDrafts([]);setDraggingImages(false)}}
-  useEffect(()=>{alive.current=true;return()=>{alive.current=false;for(const controller of uploadRequests.current)controller.abort();disposeImages(imageDraftsRef.current,true);imageDraftsRef.current=[]}},[])
-  useEffect(()=>{setLocalAttempt(null);setRetry(false);setReveal(false);setAnswer(q.multiple?[]:'');setError('');setEverRevealed(Boolean(q.reveals?.length));submissionRef.current=null},[q.id])
-  const changed=()=>{if(context.courseId)notifyStudyChanged(context.courseId);context.onLearningChange?.();onSaved?.()}
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false;for(const controller of uploadRequests.current)controller.abort();disposeImages(imageDraftsRef.current,false)}},[])
+  function saveAnswer(){
+    if(!q.id||attempt||disabled)return
+    const images=imageDraftsRef.current.flatMap(row=>row.image?[row.image]:[])
+    if(answer!==''&&(!Array.isArray(answer)||answer.length)||images.length||everRevealed||retry||draft)
+      writeDraft(keyDraft,{answer,images,reviewId,revealed:everRevealed,retry,latest:latest?.id,request:submissionRef.current})
+  }
+  useEffect(saveAnswer,[answer,imageDrafts,everRevealed,retry])
   async function submit(value:StudyAnswer=answer){
     if(locked||imageBusy||imageFailed)return
     setSaving(true);setError('')
     const imageIds=q.type==='short_answer'?imageDraftsRef.current.flatMap(image=>image.image?[image.image.id]:[]):[]
     for(const id of imageIds)submittedImageIds.current.add(id)
     try {
-      const payload={questionId:q.id,answer:value,hintUsed:false,revealed:everRevealed||revealVisible,...(q.type==='short_answer'?{imageIds}:{})}
+      const payload={questionId:q.id,questionVersion:q.version||1,reviewId,answer:value,hintUsed:false,revealed:everRevealed||revealVisible,...(q.type==='short_answer'?{imageIds}:{})}
       const key=JSON.stringify(payload)
       if(submissionRef.current?.key!==key)submissionRef.current={key,id:crypto.randomUUID()}
+      saveAnswer()
       const result=await trackStudySubmission(context.courseId!,q.id!,studyApi('/courses/'+encodeURIComponent(context.courseId!)+'/attempts',{...payload,clientId:submissionRef.current.id}))
       for(const id of imageIds)submittedImageIds.current.delete(id)
-      submissionRef.current=null
-      if(!alive.current){if(context.courseId)notifyStudyChanged(context.courseId);return}
-      setLocalAttempt(result.attempt);setRetry(false);clearImages(false);changed()
-    } catch(err:any){if(typeof err.status==='number')for(const id of imageIds)submittedImageIds.current.delete(id);if(alive.current)setError(err.message)} finally {if(alive.current)setSaving(false)}
+      writeDraft(keyDraft,null);submissionRef.current=null
+      courseLearning(context.courseId!).updateQuestion(q.id!,q.version||1,{attempt:result.attempt})
+      if(!alive.current)return
+      setLocalAttempt(result.attempt);setRetry(false);clearImages(false);onSaved?.()
+     } catch(err:any){if(err.status===409)notifyStudyChanged(context.courseId!);if(typeof err.status==='number')for(const id of imageIds)submittedImageIds.current.delete(id);if(alive.current)setError(err.message)} finally {if(alive.current)setSaving(false)}
   }
   async function uploadImage(draft:AnswerImageDraft){
     const controller=new AbortController();uploadRequests.current.add(controller)
@@ -188,7 +200,7 @@ function QuestionCardBody({question,number,disabled=false,latestAttempt,renderMa
   async function showAnswer(){
     if(locked)return
     setSaving(true);setError('')
-    try {await studyApi('/courses/'+encodeURIComponent(context.courseId!)+'/reveal',{questionId:q.id});setReveal(true);setEverRevealed(true);changed()}catch(err:any){setError(err.message)}finally{setSaving(false)}
+    try {const event=await studyApi('/courses/'+encodeURIComponent(context.courseId!)+'/reveal',{questionId:q.id,questionVersion:q.version||1,reviewId});setReveal(true);setEverRevealed(true);courseLearning(context.courseId!).updateQuestion(q.id!,q.version||1,{reveal:event})}catch(err:any){setError(err.message)}finally{setSaving(false)}
   }
   function retryQuestion(){setLocalAttempt(null);setRetry(true);setAnswer(q.multiple?[]:'');clearImages();setError('');setReveal(false);submissionRef.current=null;if(revealVisible)setEverRevealed(true)}
   const hasInput=typeof answer==='boolean'||(Array.isArray(answer)?answer.length>0:answer.trim().length>0)||(q.type==='short_answer'&&imageDrafts.some(image=>image.status==='ready'))
@@ -197,7 +209,7 @@ function QuestionCardBody({question,number,disabled=false,latestAttempt,renderMa
     <div className="study-question-header"><span>{number?number+'. ':''}{types.has(q.type)?questionTypeLabel(q.type):t('study.componentDefault')}{q.type==='choice'&&q.multiple?t('practice.multipleTag'):''}</span><div className="study-question-tools">{disabled?<span className="study-live-label">{t('study.generating')}</span>:attempt?<span className="study-state-label">{attempt.grade?.status==='pending_feedback'&&!feedback?t('practice.status.pending'):attempt.grade?.status==='self_assessed'?t('practice.status.selfAssessed'):feedback?t('practice.status.feedback'):t('practice.status.answered')}</span>:null}{attempt&&q.type!=='flashcard'&&<button type="button" className="study-text-button study-retry" disabled={locked} onClick={retryQuestion}><RotateCcw size={13}/>{t('study.retryQuestion')}</button>}</div></div>
     <div className="study-prompt">{render(q.prompt)}</div>
     {q.type==='flashcard'?<div className="study-flashcard">
-      {revealVisible?<><div className="study-flash-answer">{render(formatAns(q.answer)||q.explanation||t('study.flashcardNoBack'))}</div>{q.explanation&&q.answer&&<div className="study-explanation">{render(q.explanation)}</div>}<div className="flash-ratings" role="group" aria-label={t('study.flashcardRatingAria')}>{[{id:'again',label:t('study.flash.again')},{id:'hard',label:t('study.flash.hard')},{id:'good',label:t('study.flash.good')},{id:'easy',label:t('study.flash.easy')}].map(r=><button key={r.id} disabled={locked} className={attempt?.answer===r.id?'selected':''} onClick={()=>submit(r.id)}>{r.label}</button>)}</div><p className="study-footnote">{t('study.flashcardFootnote')}</p></>:<button className="study-flip" disabled={locked} onClick={showAnswer}><Layers size={17}/>{t('study.flipAnswer')}</button>}
+      {revealVisible?<><div className="study-flash-answer">{render(formatAns(q.answer)||q.explanation||t('study.flashcardNoBack'))}</div>{q.explanation&&q.answer&&<div className="study-explanation">{render(q.explanation)}</div>}<div className="flash-ratings" role="group" aria-label={t('study.flashcardRatingAria')}>{[{id:'again',label:t('study.flash.again')},{id:'hard',label:t('study.flash.hard')},{id:'good',label:t('study.flash.good')},{id:'easy',label:t('study.flash.easy')}].map(r=><button key={r.id} disabled={locked||!!currentLocal} className={currentLocal?.answer===r.id?'selected':''} onClick={()=>submit(r.id)}>{r.label}</button>)}</div><p className="study-footnote">{t('study.flashcardFootnote')}</p></>:<button className="study-flip" disabled={locked} onClick={showAnswer}><Layers size={17}/>{t('study.flipAnswer')}</button>}
     </div>:<>
       {q.type==='true_false'&&<div className="study-options" role="radiogroup" aria-label={t('study.tfAria')}>{[{value:true,label:t('study.true')},{value:false,label:t('study.false')}].map(option=><button key={String(option.value)} type="button" role="radio" aria-checked={displayAnswer===option.value} disabled={locked||Boolean(attempt)} onClick={()=>setAnswer(option.value)} className={displayAnswer===option.value?'selected':''}><span className="choice-indicator">{displayAnswer===option.value&&<span/>}</span>{option.label}</button>)}</div>}
       {q.type==='choice'&&<div className="study-options" role={q.multiple?'group':'radiogroup'} aria-label={t('study.choiceAria')}>{(q.options||[]).map(option=>{const selected=Array.isArray(displayAnswer)?displayAnswer.includes(option.id):displayAnswer===option.id;return <button key={option.id} type="button" role={q.multiple?'checkbox':'radio'} aria-checked={selected} disabled={locked||Boolean(attempt)} onClick={()=>setAnswer(q.multiple?(Array.isArray(answer)?selected?answer.filter(a=>a!==option.id):[...answer,option.id]:[option.id]):option.id)} className={selected?'selected':''}><span className={'choice-indicator '+(q.multiple?'square':'')}>{selected&&(q.multiple?<Check size={12}/>:<span/>)}</span><span className="study-option-id">{option.id.toUpperCase()}</span><span className="study-option-body">{render(option.text)}</span></button>})}</div>}
@@ -217,6 +229,17 @@ function QuestionCardBody({question,number,disabled=false,latestAttempt,renderMa
       {!attempt&&revealVisible&&<div className="study-reference"><span>{t('study.referenceAnswer')}</span>{render(formatAns(q.answer)||q.explanation||t('study.noReference'))}</div>}
     </>}
     {error&&<p className="study-error" role="alert">{error}</p>}
+    {!!q.previousAttempts?.length&&<details className="study-history"><summary>{t('study.previous',{n:q.previousAttempts.length})}</summary>
+      {q.previousAttempts.map(a=>{
+        const old=q.priorVersions?.[a.questionVersion||1]
+        return <div key={a.id} className="study-version-view"><small>{t('study.version',{n:a.questionVersion||1})} · {formatDateTime(a.createdAt)}</small>
+          {old&&render(old.prompt)}
+          {render(t('study.yourAnswer',{answer:textAnswer(a.answer,old||q,t('study.true'),t('study.false'),answerJoiner)}))}
+          {a.images?.length?<AnswerImageGallery images={a.images} compact/>:null}
+          {old?.answer!==undefined&&<div>{t('study.referenceAnswer')} {textAnswer(old.answer,old,t('study.true'),t('study.false'),answerJoiner)}</div>}
+        </div>
+      })}
+    </details>}
     {(q.attempts?.length||0)>1&&<div className="study-history"><button className="study-text-button" onClick={()=>setHistory(!history)}>{history?<ChevronDown size={13}/>:<ChevronRight size={13}/>}{t('study.attemptHistory',{count:q.attempts?.length||0})}</button>{history&&<ol>{q.attempts?.map(a=><li key={a.id}><time>{formatDateTime(a.createdAt)}</time><span className="study-history-answer">{formatAns(a.answer)?render(formatAns(a.answer)):(a.images?.length?t('study.imageAnswer'):'')}{a.images?.length?<AnswerImageGallery images={a.images} compact/>:null}</span><span>{a.grade?.status==='self_assessed'?t('study.historySelf'):a.grade?.correct===true?t('study.historyCorrect'):a.grade?.correct===false?t('study.historyIncorrect'):t('study.historyPending')}</span></li>)}</ol>}</div>}
   </section>
 }

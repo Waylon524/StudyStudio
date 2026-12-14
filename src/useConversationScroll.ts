@@ -23,6 +23,7 @@ export function useConversationScroll({scroller,content,progress,resetKey,enable
   if(pane&&enabledRef.current&&following.current&&animation.current===null)pane.scrollTo({top:pane.scrollHeight,behavior:'instant'})
   updateVisibility()
  },[scroller,updateVisibility])
+ const pauseFollowing=useCallback(()=>{cancelAnimation();following.current=false},[cancelAnimation])
  const resetScroll=useCallback(()=>{cancelAnimation();following.current=true;setShowScrollToBottom(false)},[cancelAnimation])
  const scrollToBottom=useCallback(()=>{
   const pane=scroller.current
@@ -75,5 +76,5 @@ export function useConversationScroll({scroller,content,progress,resetKey,enable
    pane.removeEventListener('pointerdown',cancelForInteraction);pane.removeEventListener('touchstart',cancelForInteraction);pane.removeEventListener('keydown',onKey)
   }
  },[scroller,distance,updateVisibility,follow,cancelAnimation])
- return {showScrollToBottom,scrollToBottom,resetScroll}
+ return {showScrollToBottom,scrollToBottom,resetScroll,pauseFollowing}
 }

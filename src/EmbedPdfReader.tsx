@@ -1,11 +1,12 @@
 import { localEngine } from '@embedpdf/engine'
-import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ErrorInfo, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { PDFViewer, Panel, ToolbarItem, type Viewer, type ViewerConfig, type Layout, type CommandDefinition, type EmbedPdfViewerElement } from '@embedpdf/viewer-react'
 import { Bookmark, BookmarkPlus, Check, ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Download, Highlighter, LoaderCircle, MessageSquareQuote, RefreshCw, Search, X } from 'lucide-react'
 import { useAnimatedPresence } from './AnimatedSidebar'
 import type { PdfAnnotation } from '../shared/pdf-markup.mjs'
+import {readDraft,writeDraft} from './drafts'
 import type { PdfReaderProps, PdfRegionSelection } from './PdfReader'
 import type { PdfOutlineNode } from '../shared/pdf-outline.mjs'
 import { pdfAnnotationFont } from './embedPdfAnnotationMapping'
@@ -300,7 +301,7 @@ function DocumentReader(props:EmbedPdfReaderProps){
     return()=>document.removeEventListener('keydown',onKey,true)
   },[confirmRegenerateOpen])
 
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(!viewer)return
     let disposeDocument=()=>{}
     const attach=()=>{
@@ -310,8 +311,23 @@ function DocumentReader(props:EmbedPdfReaderProps){
       const doc=viewer.forDocument(info.id),stage=doc.get('stage'),render=doc.get('render')
       setPageCount(info.pageCount)
       const requested=Math.max(0,Math.min(info.pageCount-1,(callbacks.current.page||1)-1))
+      const cameraKey='study-studio:camera:'+(props.workspaceKey||source.id)
+      const last=readDraft<{page:number,zoom:number,mode:ReturnType<typeof stage.getZoomMode>,camera:ReturnType<typeof stage.getCamera>}>(cameraKey)
+      if(last)stage.zoomTo(last.mode==='custom'?last.zoom:{mode:last.mode})
       stage.goToPage(requested,{behavior:'instant'})
+      if(last?.page===requested&&last.mode==='custom')stage.setCamera(last.camera)
+      let timer:ReturnType<typeof setTimeout>
+      function saveCamera(){
+        writeDraft(cameraKey,{zoom:stage.getZoomLevel(),mode:stage.getZoomMode(),page:stage.getCurrentPageIndex(),camera:stage.getCamera()})
+      }
+      const camera=stage.onCameraChanged(()=>{clearTimeout(timer);timer=setTimeout(saveCamera,150)})
       if(requested+1!==callbacks.current.page)callbacks.current.onPageChange(requested+1)
+      const shell=doc.get('shell')
+      const panelKey=cameraKey+':panel'
+      const savedPanel=readDraft<string>(panelKey)
+      if(savedPanel)shell.open(savedPanel)
+      const panel=viewer.watch(()=>['outline','bookmarks','thumbnails'].find(id=>shell.isOpen(id)),v=>writeDraft(panelKey,v||null))
+      if(callbacks.current.quote)void doc.get('search').search({text:callbacks.current.quote},{from:requested}).catch(()=>{})
       const pageChanged=stage.onPageChanged(({pageIndex})=>{
         ++lastRead.current
         stagedRegion.current=null;render.clearSnapshot()
@@ -329,7 +345,7 @@ function DocumentReader(props:EmbedPdfReaderProps){
         const w=Math.min(1-x,snapshot.rect.width/width),h=Math.min(1-y,snapshot.rect.height/height)
         if(w>0&&h>0&&index===stage.getCurrentPageIndex())stagedRegion.current={sourceId:source.id,page:index+1,region:{x,y,width:w,height:h}}
       })
-      disposeDocument=()=>{pageChanged();snapshot()}
+      disposeDocument=()=>{clearTimeout(timer);camera();panel();pageChanged();snapshot();try{saveCamera()}catch{ /* already disposed */ }}
       setError('')
     }
     const opened=viewer.documents.onOpened(attach)
@@ -341,6 +357,11 @@ function DocumentReader(props:EmbedPdfReaderProps){
     return()=>{++lastRead.current;opened();failed();disposeDocument()}
   },[viewer,source.id])
 
+  useLayoutEffect(()=>{
+    const search=viewer?.tryGet('search')
+    if(search&&props.quote)void search.search({text:props.quote},{from:page-1}).catch(()=>{})
+    return()=>{if(props.quote&&viewerElement.current?.isConnected)search?.clear()}
+  },[viewer,props.quote])
   useEffect(()=>{++lastRead.current;setPageDraft(String(page||1));stagedRegion.current=null;viewer?.tryGet('render')?.clearSnapshot()},[viewer,page])
   useEffect(()=>{
     const stage=viewer?.tryGet('stage')
@@ -536,9 +557,9 @@ function DocumentReader(props:EmbedPdfReaderProps){
       <button type="button" aria-label={t('pdf.dismissOutlineError')} onClick={outlineSync.dismissError}><X size={12}/></button>
     </div>}
   </div>
-  return <section className="pdf-reader embed-pdf-reader" ref={root} aria-label={t('pdf.readerAria')}>
+  const controls=(
     <header className="embed-pdf-reader-header">
-      <strong className="embed-pdf-reader-title" title={source.name}>{source.name}</strong>
+      {!props.toolsHost&&<strong className="embed-pdf-reader-title" title={source.name}>{source.name}</strong>}
       {onAskSelection&&<button type="button" className="embed-pdf-reader-ask" onClick={onAskSelection} aria-label={askSelectionLabel} title={askSelectionLabel}><MessageSquareQuote size={16}/><span>{askSelectionLabel}</span></button>}
       <form className="embed-pdf-reader-pages" aria-label={t('pdf.pagesAria')} onSubmit={event=>{event.preventDefault();commitPage()}}>
         <button type="button" className="embed-pdf-reader-icon" aria-label={t('pdf.prevPage')} title={t('pdf.prevPage')} disabled={!pageCount||page<=1} onClick={()=>navigate(viewer?.tryGet('stage')?.getCurrentPageIndex()??page-1)}><ChevronLeft size={17}/></button>
@@ -565,8 +586,11 @@ function DocumentReader(props:EmbedPdfReaderProps){
           <button type="button" role="menuitem" disabled={!viewer||exporting||annotations.status==='loading'||annotations.status==='error'} onClick={()=>void downloadAnnotated()}>{exporting?t('pdf.exportingShort'):outlineSync.hasCustomOutline?t('pdf.exportAnnotatedAndOutline'):t('pdf.exportAnnotated')}</button>
         </div>}
       </div>
-      <button type="button" className="embed-pdf-reader-icon" aria-label={t('pdf.closeReader')} title={t('pdf.closeReader')} onClick={onClose}><X size={18}/></button>
+      {!props.toolsHost&&<button type="button" className="embed-pdf-reader-icon" aria-label={t('pdf.closeReader')} title={t('pdf.closeReader')} onClick={onClose}><X size={18}/></button>}
     </header>
+  )
+  return <section className="pdf-reader embed-pdf-reader" ref={root} aria-label={t('pdf.readerAria')}>
+    {props.toolsHost?createPortal(controls,props.toolsHost):controls}
     <div className="embed-pdf-reader-viewer">
       <PDFViewer className="study-embed-viewer" elementRef={viewerElement} src={source.url} onReady={ready} engine={engine} scope={viewerScope} fonts={fonts} icons={icons} plugins={plugins} features={features} commands={commands} appState={appState} strings={strings} layout={readerLayout} locale={LOCALE_META[locale].embedPdfLocale} theme={{preference:'light',accent:'#9a634c'}} warnBeforeLeaving={false} readOnly={exporting||annotations.status==='loading'||annotations.status==='error'}>
         <ToolbarItem id="study-outline-regenerate">{outlineActionsBar}</ToolbarItem>

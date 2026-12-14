@@ -1,3 +1,4 @@
+import {readDraft,writeDraft} from './drafts'
 import {useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react'
 import {ChevronLeft,ChevronRight,Download,GraduationCap,Layers,MessageSquareQuote,RotateCcw,Sparkles,X} from 'lucide-react'
 import {evaluateQuestionReview,exportAnkiTsv,exportPracticeMarkdown,summarizeUnitMastery} from '../shared/practice-review.mjs'
@@ -10,6 +11,8 @@ import './practice-deck.css'
 export type PracticeDeckMode='due'|'mistakes'|'unanswered'|'flashcards'|'all'
 
 type Props={
+  workspaceKey?:string
+  questionIds?:string[]
   courseId:string
   courseName:string
   threadId:string|null
@@ -35,20 +38,19 @@ function downloadBlob(filename:string,content:string,mime:string){
 }
 
 export function PracticeDeckReader({
-  courseId,courseName,threadId,revision,initialMode='due',initialUnit='',
+  workspaceKey,questionIds,courseId,courseName,threadId,revision,initialMode='due',initialUnit='',
   onClose,onLearningChange,onAskAgent,renderMarkdown
 }:Props){
   const {locale,t,collator}=useI18n()
   const {data,loading}=useCourseLearning(courseId,revision)
-  const [mode,setMode]=useState<PracticeDeckMode>(initialMode)
-  const [unit,setUnit]=useState(initialUnit)
-  const [index,setIndex]=useState(0)
+  const draftKey='study-studio:deck:'+courseId+':'+workspaceKey
+  const [saved]=useState(()=>readDraft<{mode:PracticeDeckMode,unit:string,index:number,ids:string[],round:number,reviewId:string,order?:{session:string;ids:string[]}}>(draftKey))
+  const [mode,setMode]=useState<PracticeDeckMode>(saved?.mode||initialMode)
+  const [unit,setUnit]=useState(saved?.unit??initialUnit)
+  const [index,setIndex]=useState(saved?.index||0)
   const [exportOpen,setExportOpen]=useState(false)
-  const [sessionAnsweredIds,setSessionAnsweredIds]=useState<Set<string>>(()=>new Set())
+  const [sessionAnsweredIds,setSessionAnsweredIds]=useState<Set<string>>(()=>new Set(saved?.ids))
   const exportRef=useRef<HTMLDivElement>(null)
-
-  useEffect(()=>{setMode(initialMode)},[initialMode])
-  useEffect(()=>{setUnit(initialUnit)},[initialUnit])
 
   useEffect(()=>{
     if(!exportOpen)return
@@ -69,11 +71,21 @@ export function PracticeDeckReader({
     return [...set].sort((a,b)=>collator.compare(a,b))
   },[items,collator])
 
+  const [round,setRound]=useState(saved?.round||0)
+  const session=JSON.stringify([courseId,mode,unit,round])
+  const lastSession=useRef(session)
+  const reviewId=useMemo(()=>lastSession.current===session&&saved?.reviewId||crypto.randomUUID(),[session])
+  const [order,setOrder]=useState<{session:string;ids:string[]}|undefined>(saved?.order)
   const deck=useMemo(()=>{
     const nowMs=Date.now()
     const enriched=items
+      .filter(q=>!questionIds||questionIds.includes(q.id!))
       .filter(q=>!unit||(q.unit||'').trim()===unit)
       .map(q=>({question:q,review:evaluateQuestionReview(q,attempts,nowMs)}))
+    if(order?.session===session){
+      const map=new Map(enriched.map(row=>[row.question.id,row]))
+      return order.ids.flatMap(id=>map.get(id)??[])
+    }
     const filtered=enriched.filter(({question,review})=>{
       if(mode==='due')return review.isDue
       if(mode==='mistakes')return review.isMistake
@@ -89,12 +101,18 @@ export function PracticeDeckReader({
       })
     }
     return filtered
-  },[items,attempts,mode,unit])
+  },[items,attempts,mode,unit,order,session,questionIds])
+  useEffect(()=>{
+    if(!loading&&deck.length&&order?.session!==session)setOrder({session,ids:deck.map(row=>row.question.id!)})
+  },[deck,loading,order,session])
 
   const safeIndex=deck.length?Math.min(index,deck.length-1):0
   const current=deck[safeIndex]||null
 
-  useEffect(()=>{setIndex(0)},[mode,unit,courseId])
+  useEffect(()=>{
+    if(lastSession.current!==session){lastSession.current=session;setIndex(0);setSessionAnsweredIds(new Set());return}
+    if(workspaceKey)writeDraft(draftKey,{mode,unit,round,index,order,reviewId,ids:[...sessionAnsweredIds]})
+  },[draftKey,session,order,index,reviewId,sessionAnsweredIds])
 
   const prev=useCallback(()=>setIndex(i=>Math.max(0,i-1)),[])
   const next=useCallback(()=>setIndex(i=>Math.min(Math.max(0,deck.length-1),i+1)),[deck.length])
@@ -213,14 +231,17 @@ export function PracticeDeckReader({
           <QuestionCard
             question={current.question}
             number={safeIndex+1}
-            latestAttempt={latestFor(current.question,attempts)}
+            key={session}
+            reviewId={reviewId}
+            latestAttempt={sessionAnsweredIds.has(current.question.id!)?latestFor(current.question,attempts):null}
             onAskAgent={onAskAgent}
             onSaved={()=>{
               if(current.question.id)setSessionAnsweredIds(prev=>new Set(prev).add(current.question.id!))
-              onLearningChange()
             }}
           />
         </StudyProvider>
+        {sessionAnsweredIds.has(current.question.id!)&&current.review.nextReviewAt!==null&&
+          <div className="study-footnote">{current.review.isDue?t('analytics.again'):t('analytics.next',{date:new Date(current.review.nextReviewAt).toLocaleDateString(locale)})}</div>}
         <div className="practice-deck-nav">
           <button type="button" onClick={prev} disabled={safeIndex===0}><ChevronLeft size={15}/><span>{t('deck.prev')}</span></button>
           <span className="practice-deck-session-stat">
@@ -228,7 +249,7 @@ export function PracticeDeckReader({
           </span>
           {safeIndex<deck.length-1
             ?<button type="button" className="is-primary" onClick={next}><span>{t('deck.next')}</span><ChevronRight size={15}/></button>
-            :<button type="button" className="is-primary" onClick={()=>setIndex(0)}><RotateCcw size={14}/><span>{t('deck.restartDeck')}</span></button>}
+            :<button type="button" className="is-primary" onClick={()=>setRound(n=>n+1)}><RotateCcw size={14}/><span>{t('deck.restartDeck')}</span></button>}
         </div>
       </div>}
     </div>

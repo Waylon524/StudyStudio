@@ -160,7 +160,7 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         """
         (()=>{
           const mark=()=>{const root=document.documentElement;if(root&&!root.classList.contains('study-native-window'))root.classList.add('study-native-window')};mark();
-          const chromeSelector='.studio-topbar,.studio-course-add,.embed-pdf-reader-header,.pdf-reader-header,.doc-reader-header,.embed-pdf-download-menu,.pdf-download-menu,.practice-export-menu,.course-avatar-menu';
+          const chromeSelector='.studio-topbar,.studio-course-add,.workspace-strip,.embed-pdf-reader-header,.pdf-reader-header,.doc-reader-header,.embed-pdf-download-menu,.pdf-download-menu,.practice-export-menu,.course-avatar-menu';
           const interactiveSelector='button,a[href],input,select,textarea,summary,[role="button"],[contenteditable="true"]';
           const modalSelector='[aria-modal="true"],dialog[open],.teaching-canvas-backdrop';
           let queued=false;
@@ -203,6 +203,9 @@ final class StudyStudioDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
           };
           new MutationObserver((records)=>{if(isRelevant(records))schedule();}).observe(document,{childList:true,subtree:true,attributes:true,attributeFilter:['class','style','hidden','open','aria-expanded','aria-modal']});
           addEventListener('resize',schedule);
+          document.addEventListener('scroll',event=>{
+            if(event.target?.classList?.contains('workspace-list'))schedule();
+          },true);
           addEventListener('transitionend',(e)=>{if(e.target?.classList?.contains?.('studio-panel-frame'))schedule();});
           document.addEventListener('DOMContentLoaded',()=>{mark();new ResizeObserver(schedule).observe(document.documentElement);schedule()},{once:true});
           schedule();

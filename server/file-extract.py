@@ -9,7 +9,8 @@ path = sys.argv[1]
 ext = os.path.splitext(path)[1].lower()
 MAX_MATERIAL_BYTES = 100 * 1024 * 1024
 MAX_XML_BYTES = 60 * 1024 * 1024
-limit = 100000
+indexing = '--index' in sys.argv[2:]
+limit = 8 * 1024 * 1024 if indexing else 100000
 warnings = []
 page_limit_reached = False
 try:
@@ -18,30 +19,37 @@ try:
     if ext in ('.txt','.md','.csv','.json','.tex','.tsv'):
         with open(path, encoding='utf-8-sig') as f: text = f.read(limit + 1)
     elif ext == '.pdf':
-        try:
-            from pypdf import PdfReader
+        bundled = os.path.join(os.getenv('STUDY_POPPLER_DIR','/opt/homebrew/bin'),'pdftotext')
+        PdfReader = None
+        if not (indexing and os.path.isfile(bundled)):
+            try:
+                from pypdf import PdfReader
+            except ImportError:
+                pass
+        if PdfReader:
             reader = PdfReader(path)
             if reader.is_encrypted: raise ValueError('PDF 已加密，无法提取。')
-            if len(reader.pages) > 100:
+            if not indexing and len(reader.pages) > 100:
                 page_limit_reached = True
                 warnings.append(f'PDF 共 {len(reader.pages)} 页，仅提取前 100 页。')
             parts = []
-            for i, page in enumerate(reader.pages[:100]):
+            for i, page in enumerate(reader.pages if indexing else reader.pages[:100]):
                 parts.append(f'\n[第 {i+1} 页]\n' + (page.extract_text() or ''))
                 if sum(map(len, parts)) > limit: break
             text = ''.join(parts)
-        except ImportError:
+        else:
             import subprocess, shutil
-            binary = shutil.which('pdftotext') or next((p for p in ['/opt/homebrew/bin/pdftotext','/usr/local/bin/pdftotext'] if os.path.isfile(p)),None)
+            binary = (bundled if os.path.isfile(bundled) else None) or shutil.which('pdftotext') or next((p for p in ['/opt/homebrew/bin/pdftotext','/usr/local/bin/pdftotext'] if os.path.isfile(p)),None)
             if not binary: raise ValueError('未找到可用的 PDF 文本提取器。')
-            p = subprocess.run([binary,'-f','1','-l','100',path,'-'],capture_output=True,timeout=12,check=True)
+            p = subprocess.run([binary]+([] if indexing else ['-f','1','-l','100'])+[path,'-'],capture_output=True,timeout=75 if indexing else 12,check=True)
             text = p.stdout.decode('utf-8',errors='replace')
-            page_limit_reached = True
-            warnings.append('PDF 文本提取最多检查前 100 页；未核实总页数。')
-        if len(''.join(text.split())) < 40: raise ValueError('PDF 可提取的文字很少，可能是扫描件；未进行 OCR。')
+            if not indexing:
+                page_limit_reached = True
+                warnings.append('PDF 文本提取最多检查前 100 页；未核实总页数。')
+        if (not text.strip() if indexing else len(''.join(text.split())) < 40): raise ValueError('PDF 可提取的文字很少，可能是扫描件；未进行 OCR。')
     elif ext == '.epub':
         from epub_extract import read_epub
-        result = read_epub(path, limit)
+        result = read_epub(path, limit, indexing=indexing)
         print(json.dumps(result, ensure_ascii=False))
         sys.exit(0)
     elif ext in ('.xlsx', '.xlsm'):
@@ -80,10 +88,10 @@ try:
             else:
                 import re
                 names = sorted((n for n in z.namelist() if re.fullmatch(r'ppt/slides/slide\d+\.xml',n)), key=lambda n:int(re.search(r'slide(\d+)',n).group(1)))
-                if len(names) > 100:
+                if not indexing and len(names) > 100:
                     page_limit_reached = True
                     warnings.append(f'演示文稿共 {len(names)} 页，仅提取前 100 页。')
-                names = names[:100]
+                if not indexing: names = names[:100]
             # Only expand the XML actually used for text, never embedded media.
             # Keep a decompression budget independent of the uploaded file size.
             infos = [z.getinfo(name) for name in names]
@@ -104,7 +112,7 @@ try:
             text = '\n'.join(parts)
     else:
         raise ValueError('此文件类型暂不支持文本提取；原件已保留。')
-    if len(text) > limit: warnings.append('提取文字超过 100000 字符，已截断。')
+    if len(text) > limit: warnings.append(f'提取文字超过 {limit} 字符，已截断。')
     print(json.dumps({'text':text[:limit], 'truncated':len(text)>limit or page_limit_reached, 'warning':' '.join(warnings) or None},ensure_ascii=False))
 except Exception as exc:
     print(json.dumps({'text':'','truncated':False,'warning':str(exc)[:500]},ensure_ascii=False))

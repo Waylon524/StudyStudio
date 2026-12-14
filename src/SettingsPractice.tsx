@@ -1,3 +1,4 @@
+import {hydrateLearning} from './course-learning-store'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import {
   AlertCircle,
@@ -131,6 +132,7 @@ export function SettingsPractice({
   const [categorizingId, setCategorizingId] = useState<string | null>(null)
   const [rowUnit, setRowUnit] = useState('')
   const [rowKp, setRowKp] = useState('')
+  const editVersion=useRef(1)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editPrompt, setEditPrompt] = useState('')
   const [editUnit, setEditUnit] = useState('')
@@ -182,7 +184,7 @@ export function SettingsPractice({
     apiJson(base + '/learning', undefined, controller.signal)
       .then(data => {
         if (activeCourseRef.current !== selectedCourseId || seq !== requestSeq.current) return
-        const nextItems = Array.isArray(data.items) ? (data.items as StudyQuestion[]) : []
+        const nextItems = hydrateLearning(data).items
         const nextAttempts = Array.isArray(data.attempts) ? (data.attempts as StudyAttempt[]) : []
         const nextCategories = Array.isArray(data.categories) ? (data.categories as PracticeCategory[]) : []
         setItems(nextItems)
@@ -466,6 +468,7 @@ export function SettingsPractice({
       setEditingId(null)
       return
     }
+    editVersion.current=item.version||1
     setEditingId(item.id)
     setEditPrompt(item.prompt || '')
     setEditUnit(item.unit || '')
@@ -493,6 +496,7 @@ export function SettingsPractice({
     }
     const payload: Record<string, unknown> = {
       questionId: item.id,
+      version: editVersion.current,
       prompt: editPrompt.trim(),
       unit: editUnit.trim(),
       knowledgePoint: editKp.trim(),
