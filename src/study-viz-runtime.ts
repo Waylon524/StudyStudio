@@ -91,6 +91,8 @@ p:last-child{margin-bottom:0}
 .viz-btn-accent{background:var(--accent);border-color:var(--accent);color:#fff}
 .viz-btn-accent:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover)}
 .viz-btn-ghost{border-color:transparent;background:transparent;color:var(--fg-muted)}
+button[data-study-followup]{display:inline-flex;align-items:center;gap:5px;width:auto!important;min-height:26px;padding:4px 8px!important;border:0!important;border-radius:7px!important;background:transparent!important;box-shadow:none!important;color:var(--fg-muted)!important;font:500 12px/1.4 system-ui!important}
+button[data-study-followup]:hover:not(:disabled){color:var(--fg)!important;background:var(--surface-2)!important}
 .viz-btn-ghost:hover:not(:disabled){background:var(--surface-2);color:var(--fg);border-color:transparent}
 .viz-seg{display:inline-flex;align-items:center;padding:2px;gap:2px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);flex-wrap:wrap}
 .viz-seg>button{border:0;border-radius:6px;background:transparent;color:var(--fg-muted);padding:4px 10px;min-height:27px;font-size:12px;font-weight:500;line-height:1.35;transition:background .12s,color .12s}
@@ -982,6 +984,10 @@ export function buildStudyVizRuntimeScript({ standalone = false } = {}): string 
   });
 
   const startViz=()=>{
+    // Older canvases used the generic drill-down label without a shared class.
+    for(const button of document.querySelectorAll('button')){
+      if(/^(深入理解|深入讨论|Dive deeper|Explore further)$/i.test(button.textContent.trim()))button.setAttribute('data-study-followup','');
+    }
     hydrateIcons(document);
     void hydrateMath(document);
     ${standalone ? '' : `

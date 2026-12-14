@@ -4,7 +4,7 @@ import {boundPdfSelection} from '../shared/pdf-selection.mjs'
 import {boundPdfRegion} from '../shared/pdf-markup.mjs'
 import React,{lazy,memo,Suspense,useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {Plus,ArrowUp,ArrowDown,Square,PanelLeft,PanelRight,ChevronDown,ChevronUp,Paperclip,Settings,X,FileText,FolderOpen,Presentation,MessageSquarePlus,Download,Search,History,MessagesSquare,ScanEye} from 'lucide-react'
+import {Plus,ArrowUp,ArrowDown,Square,PanelLeft,PanelRight,ChevronDown,ChevronUp,StepForward,AtSign,BookOpen,Layers,Paperclip,Settings,X,FileText,FolderOpen,Presentation,MessageSquarePlus,Download,Search,History,MessagesSquare,ScanEye} from 'lucide-react'
 import {Markdown} from './Markdown'
 import {MarkdownReader} from './MarkdownReader'
 import {HtmlReader} from './HtmlReader'
@@ -50,6 +50,7 @@ import './composer-overlay.css'
 import './liquid-glass.css'
 import './study-upgrades.css'
 import './reader-chrome.css'
+import './effort-slider.css'
 import {session as canvasSession} from './canvas-session'
 import type {CanvasRef} from './study-types'
 import {visualPages} from '../shared/visual-pages.mjs'
@@ -91,6 +92,7 @@ function pdfSelectionPreview(text:string){
  return characters.length>12?characters.slice(0,12).join('')+'…':characters.join('')
 }
 async function api(path:string,body?:unknown,signal?:AbortSignal){const res=await fetch('/api'+path,body===undefined?{signal}:{keepalive:path.endsWith('/reader'),method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});const value=await res.json();if(!res.ok)throw new Error(value.error||tCurrent('app.requestFailed'));return value}
+const visualPrefix=/^\s*@(可视化|visualize) ?/i
 function restoreMessages(thread:any):Message[]{
  return thread.messages??restoreTurnMessages(thread,{isContinuationMessage})
 }
@@ -100,6 +102,7 @@ function App(){
  const [status,setStatus]=useState<{connected:boolean;authenticated:boolean}|null>(null),[model,setModel]=useState(''),[catalogModels,setCatalogModels]=useState<CatalogModel[]>([])
  const [preset,setPreset]=useState<ThinkingPreset>(()=>restoreThinkingPreset(localStorage.getItem(PRESET_STORAGE_KEY),localStorage.getItem(LEGACY_EFFORT_STORAGE_KEY)))
  const [presetConfigs,setPresetConfigs]=useState<ThinkingPresetConfigs>(()=>{try{return normalizePresetConfigs(JSON.parse(localStorage.getItem(PRESET_CONFIGS_STORAGE_KEY)||'null'))}catch{return normalizePresetConfigs(null)}})
+ const [savingFastMode,setSavingFastMode]=useState(false)
  const [fastMode,setFastMode]=useState<boolean>(()=>localStorage.getItem(FAST_MODE_STORAGE_KEY)==='true')
  const [threadId,setThreadId]=useState<string|null>(null),[messages,setMessages]=useState<Message[]>([]),[loadingCourse,setLoadingCourse]=useState(true)
  const [studyMode,setStudyMode]=useState<StudyMode>('explain')
@@ -242,11 +245,15 @@ function App(){
   setError('')
  }
  async function saveFastMode(next:boolean){
-  const value=await api('/settings/fast-mode',{fastMode:next})
-  const normalized=normalizeFastMode(value.fastMode)
-  setFastMode(normalized)
-  localStorage.setItem(FAST_MODE_STORAGE_KEY,String(normalized))
-  setError('')
+  if(savingFastMode)return
+  setSavingFastMode(true)
+  try{
+   const value=await api('/settings/fast-mode',{fastMode:next})
+   const normalized=normalizeFastMode(value.fastMode)
+   setFastMode(normalized)
+   localStorage.setItem(FAST_MODE_STORAGE_KEY,String(normalized))
+  }catch(err:any){setError(err.message||t('sg.fastModeSaveFailed'))}
+  finally{setSavingFastMode(false)}
  }
  async function openSourceFromSettings(id:string,sourceId:string,page?:number){
   if(activeCourse.current===id){
@@ -663,7 +670,7 @@ function App(){
  }
  async function sendText(text:string,attached:Attachment[]=[],action?:'continue',fromComposer=false,analysis?:object,ref?:CanvasRef){
   const continuing=action==='continue'
-  if((continuing?!messages.some(message=>message.role==='assistant'&&Boolean(message.text.trim()||message.renders?.length)):!text.trim()&&!attached.length)||busyRef.current||busy||uploading||loadingCourse||!status?.authenticated||!threadId||!model)return
+  if(savingFastMode||(continuing?!messages.some(message=>message.role==='assistant'&&Boolean(message.text.trim()||message.renders?.length)):!text.trim()&&!attached.length)||busyRef.current||busy||uploading||loadingCourse||!status?.authenticated||!threadId||!model)return
   if(!turnModelAvailable){setError(tCurrent('composer.modelUnavailable'));return}
   const readingAtSend=readingRef.current
   const pdfReading=readingAtSend?.kind==='pdf'?readingAtSend:null
@@ -1138,13 +1145,13 @@ function App(){
  return <div className={'studio-shell'+(draggingFiles?' is-dragging-files':'')} onDragOverCapture={e=>{if((e.target as HTMLElement).closest?.('[data-study-answer-input],.settings-backdrop'))clearDragState()}} onDropCapture={e=>{if((e.target as HTMLElement).closest?.('[data-study-answer-input],.settings-backdrop'))clearDragState()}} onDragOver={e=>{if(settingsOpen||paletteOpen||(e.target as HTMLElement).closest?.('.settings-backdrop,[data-study-answer-input]'))return;if(Array.from(e.dataTransfer.types||[]).includes('Files')){e.preventDefault();e.dataTransfer.dropEffect='copy';if(!draggingFiles)setDraggingFiles(true);const nextZone=resolveDropZone(e.target,{leftOpen,leftTab});setActiveDropZone(prev=>prev===nextZone?prev:nextZone)}}} onDragLeave={e=>{if(!e.relatedTarget||!e.currentTarget.contains(e.relatedTarget as Node))clearDragState()}} onDrop={e=>{if(settingsOpen||paletteOpen||(e.target as HTMLElement).closest?.('.settings-backdrop,[data-study-answer-input]'))return;e.preventDefault();const zone=resolveDropZone(e.target,{leftOpen,leftTab});clearDragState();void upload(e.dataTransfer.files,zone)}}>
   <input ref={fileInput} type="file" multiple className="sr-only" aria-label={t('topbar.uploadFilesAria')} onChange={e=>upload(e.target.files)}/>
   <div className="studio-primary">
-   <header className="studio-topbar"><div className="studio-header-left"><button className="icon-button studio-sidebar-toggle" aria-label={leftOpen?t('topbar.collapseSidebar'):t('topbar.expandSidebar')} aria-expanded={leftOpen} onClick={()=>{setLeftOpen(!leftOpen);if(!leftOpen&&innerWidth<1000)setReaderVisible(false)}}><PanelLeft size={17}/></button><a className="studio-brand" href="/" onClick={e=>e.preventDefault()}><span>Study Studio</span></a><span className="studio-header-divider"/><span className="studio-pill-sep" aria-hidden="true"/><label className={'studio-course-picker'+(!busy&&!uploading&&coursePickerFocusVisible?' is-focus-visible':'')} onPointerDown={e=>{if(!(e.target as HTMLElement).closest?.('.course-avatar')){coursePickerPointer.current=true;setCoursePickerFocusVisible(false)}}} onMouseDown={e=>{if(!(e.target as HTMLElement).closest?.('.course-avatar')){coursePickerPointer.current=true;setCoursePickerFocusVisible(false)}}}><span className="sr-only">{t('topbar.course')}</span>{!loadingCourse&&<CourseAvatar courseId={courseId} size={20}/>}<select aria-label={t('topbar.course')} value={courseId} onFocus={()=>{if(!coursePickerPointer.current)setCoursePickerFocusVisible(true)}} onBlur={()=>{coursePickerPointer.current=false;setCoursePickerFocusVisible(false)}} onKeyDown={e=>{if(e.key!=='Tab'&&e.key!=='Escape'){coursePickerPointer.current=false;setCoursePickerFocusVisible(true)}}} onChange={e=>{const next=e.target.value;if(coursePickerPointer.current)e.currentTarget.blur();void activateCourse(next)}} disabled={busy||uploading}>{courses.map(c=><option key={c.id} value={c.id}>{courseDisplayName(c)}</option>)}</select><ChevronDown size={13}/></label><button className="icon-button studio-add-course-btn" aria-label={t('topbar.addCourse')} title={t('topbar.addCourse')} onClick={()=>setAdding(v=>!v)} disabled={busy||uploading||loadingCourse}><Plus size={16}/></button></div><div className="studio-header-right">{openingPdf&&<span className="studio-opening"><span className="spinner"/>{t('topbar.openingCourseware')}</span>}{(status?!status.authenticated:connectionGraceDone)&&<button type="button" className="studio-connection-pill" title={t('app.codexConnecting')} onClick={()=>showSettings('general')}><span className="connection-dot" aria-hidden="true"/><span>{t('app.codexConnecting')}</span></button>}{reading&&!readerVisible&&<button className="reader-toggle" aria-label={readerVisible?t('topbar.collapseReader'):t('topbar.expandReader')} onClick={()=>{setReaderVisible(!readerVisible);if(innerWidth<1000)setLeftOpen(false)}}><PanelRight size={15}/><span>{readerToggleLabel}</span></button>}{!loadingCourse&&threadId&&<nav className="chat-tools" aria-label={zh?'对话工具':'Conversation tools'}>
+   <header className="studio-topbar"><div className="studio-toolbar"><div className="studio-header-left"><button className="icon-button studio-sidebar-toggle" aria-label={leftOpen?t('topbar.collapseSidebar'):t('topbar.expandSidebar')} aria-expanded={leftOpen} onClick={()=>{setLeftOpen(!leftOpen);if(!leftOpen&&innerWidth<1000)setReaderVisible(false)}}><PanelLeft size={17}/></button><a className="studio-brand" href="/" onClick={e=>e.preventDefault()}><span>Study Studio</span></a><span className="studio-header-divider"/><span className="studio-pill-sep" aria-hidden="true"/><label className={'studio-course-picker'+(!busy&&!uploading&&coursePickerFocusVisible?' is-focus-visible':'')} onPointerDown={e=>{if(!(e.target as HTMLElement).closest?.('.course-avatar')){coursePickerPointer.current=true;setCoursePickerFocusVisible(false)}}} onMouseDown={e=>{if(!(e.target as HTMLElement).closest?.('.course-avatar')){coursePickerPointer.current=true;setCoursePickerFocusVisible(false)}}}><span className="sr-only">{t('topbar.course')}</span>{!loadingCourse&&<CourseAvatar courseId={courseId} size={20}/>}<select aria-label={t('topbar.course')} value={courseId} onFocus={()=>{if(!coursePickerPointer.current)setCoursePickerFocusVisible(true)}} onBlur={()=>{coursePickerPointer.current=false;setCoursePickerFocusVisible(false)}} onKeyDown={e=>{if(e.key!=='Tab'&&e.key!=='Escape'){coursePickerPointer.current=false;setCoursePickerFocusVisible(true)}}} onChange={e=>{const next=e.target.value;if(coursePickerPointer.current)e.currentTarget.blur();void activateCourse(next)}} disabled={busy||uploading}>{courses.map(c=><option key={c.id} value={c.id}>{courseDisplayName(c)}</option>)}</select><ChevronDown size={13}/></label><button className="icon-button studio-add-course-btn" aria-label={t('topbar.addCourse')} title={t('topbar.addCourse')} onClick={()=>setAdding(v=>!v)} disabled={busy||uploading||loadingCourse}><Plus size={16}/></button></div><div className="studio-header-right">{openingPdf&&<span className="studio-opening"><span className="spinner"/>{t('topbar.openingCourseware')}</span>}{(status?!status.authenticated:connectionGraceDone)&&<button type="button" className="studio-connection-pill" title={t('app.codexConnecting')} onClick={()=>showSettings('general')}><span className="connection-dot" aria-hidden="true"/><span>{t('app.codexConnecting')}</span></button>}{reading&&!readerVisible&&<button className="reader-toggle" aria-label={readerVisible?t('topbar.collapseReader'):t('topbar.expandReader')} onClick={()=>{setReaderVisible(!readerVisible);if(innerWidth<1000)setLeftOpen(false)}}><PanelRight size={15}/><span>{readerToggleLabel}</span></button>}{!loadingCourse&&threadId&&<nav className="chat-tools" aria-label={zh?'对话工具':'Conversation tools'}>
      {!!historyPage&&<button disabled={busy} className="chat-latest" onClick={()=>jumpHistory(0)} title={t('history.latest')} aria-label={t('history.latest')}><ArrowDown size={15}/></button>}
      <button type="button" title={topicLabel} aria-label={topicLabel} disabled={busy} aria-expanded={!!directory} onClick={showTopics}><History size={16}/></button>
      <button type="button" title={searchLabel} aria-label={searchLabel} disabled={busy} aria-expanded={chatSearchOpen} onClick={()=>chatSearchOpen?dismissSearch():openChatSearch()}><Search size={15}/></button>
      {currentReadingSourceId&&<button type="button" disabled={busy} aria-expanded={showRefs} title={t('history.refs')} aria-label={t('history.refs')} onClick={()=>{dismissSearch();dismissHistory();setShowRefs(!showRefs)}}><MessagesSquare size={16}/></button>}
     </nav>}
-    <button type="button" className="icon-button studio-settings-button" aria-label={t('topbar.settings')} title={t('topbar.settingsTitle')} onClick={()=>showSettings()}><Settings size={16}/></button></div></header>
+    <button type="button" className="icon-button studio-settings-button" aria-label={t('topbar.settings')} title={t('topbar.settingsTitle')} onClick={()=>showSettings()}><Settings size={16}/></button></div></div></header>
    {!busy&&(directory||showRefs&&currentReadingSourceId)&&<section className="chat-panel" aria-label={directory?topicLabel:t('history.refs')}>
     {directory&&<>
      <TimelinePanel data={directory} change={changeTimeline} jump={jumpHistory}/>
@@ -1234,7 +1241,22 @@ function App(){
         onBlur={()=>{composerComposition.current.active=false}}
         onKeyDown={handleComposerKeyDown}
        />
-       <div className="composer-footer"><div className="composer-options"><label className="reference-picker">@<select title={zh?'可视化与资料':'Visualize and sources'} value="" onChange={e=>{const id=e.target.value;if(id==='@viz'){setInput(s=>/^@(可视化|visualize)/i.test(s)?s:(zh?'@可视化 ':'@Visualize ')+s);composerInput.current?.focus();return}if(id)setIncluded(old=>[...new Set([...old,id])])}}><option value="">{zh?'指定参考资料':'Reference materials'}</option><option value="@viz">{zh?'@可视化':'@Visualize'}</option>{courseSources.map(s=><option key={s.id} value={s.id} disabled={included.length>=8||included.includes(s.id)}>{s.name}</option>)}</select></label><button type="button" className="attach-button icon-button" aria-label={t('composer.attach')} title={t('composer.attach')} onClick={()=>chooseFiles('conversation')} disabled={busy||uploading||loadingCourse}><Paperclip size={18}/></button><div className="study-mode-switcher" role="radiogroup" aria-label={t('mode.aria')}>{(['explain','review'] as const).map(m=><button key={m} type="button" role="radio" aria-checked={studyMode===m} title={t(`mode.${m}Desc`)} onClick={()=>void changeStudyMode(m)} disabled={busy||loadingCourse}>{t(`mode.${m}`)}</button>)}</div><EffortToggle value={preset} configs={presetConfigs} fastMode={fastMode} onChange={value=>{setPreset(value);setError('')}} disabled={busy||loadingCourse||!model}/>{uploading&&<span className="uploading-label">{t('app.adding')}</span>}</div><button type="button" className="continue-button" onClick={()=>void sendText('',[],'continue')} disabled={busy||!messages.some(message=>message.role==='assistant'&&message.text.trim())||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}>{t('composer.continue')}</button>{busy?<button type="button" className="send-button stop" aria-label={t('composer.stop')} onClick={stop} disabled={!turnId}><Square size={16}/></button>:<button className="send-button" type="submit" aria-label={t('composer.send')} disabled={(!input.trim()&&!pendingFiles.length)||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}><ArrowUp size={19}/></button>}</div></form>
+       <div className="composer-footer"><div className="composer-options">
+        <label className="reference-picker"><AtSign size={17}/><select title={zh?'指定参考资料':'Reference materials'} aria-label={zh?'指定参考资料':'Reference materials'} value="" onChange={e=>{
+          const id=e.target.value
+          if(id)setIncluded(old=>[...new Set([...old,id])])
+        }}><option value="">{zh?'指定参考资料':'Reference materials'}</option>{courseSources.map(s=><option key={s.id} value={s.id} disabled={included.length>=8||included.includes(s.id)}>{s.name}</option>)}</select></label>
+        <button type="button" className="attach-button icon-button" aria-label={t('composer.attach')} title={t('composer.attach')} onClick={()=>chooseFiles('conversation')} disabled={busy||uploading||loadingCourse}><Paperclip size={17}/></button>
+        <div className="study-mode-switcher" role="radiogroup" aria-label={t('mode.aria')}>{(['explain','review'] as const).map(m=><button key={m} type="button" role="radio" aria-checked={studyMode===m} aria-label={t(`mode.${m}`)} title={t(`mode.${m}Desc`)} onClick={()=>void changeStudyMode(m)} disabled={busy||loadingCourse}>{m==='explain'?<BookOpen size={14}/>:<Layers size={14}/>}<span>{t(`mode.${m}`)}</span></button>)}</div>
+        <EffortToggle value={preset} configs={presetConfigs} modelName={matchedTurnModel?.displayName}
+          fastMode={fastMode} fastDescription={matchedTurnModel?.fastServiceTier?.description} saving={savingFastMode}
+          onFastMode={saveFastMode} onConfigure={()=>showSettings('general')}
+          onChange={value=>{setPreset(value);setError('')}} disabled={busy||loadingCourse}
+          visualize={visualPrefix.test(input)} onVisualize={()=>{
+            setInput(s=>visualPrefix.test(s)?s.replace(visualPrefix,''):(zh?'@可视化 ':'@Visualize ')+s)
+            composerInput.current?.focus()
+          }}/>
+        {uploading&&<span className="uploading-label">{t('app.adding')}</span>}</div><button type="button" className="continue-button" aria-label={t('composer.continue')} title={t('composer.continue')} onClick={()=>void sendText('',[],'continue')} disabled={savingFastMode||busy||!messages.some(message=>message.role==='assistant'&&message.text.trim())||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}><StepForward size={16}/><span>{t('composer.continue')}</span></button>{busy?<button type="button" className="send-button stop" aria-label={t('composer.stop')} onClick={stop} disabled={!turnId}><Square size={16}/></button>:<button className="send-button" type="submit" aria-label={t('composer.send')} disabled={savingFastMode||(!input.trim()&&!pendingFiles.length)||!status?.authenticated||uploading||loadingCourse||!threadId||!model||!turnModelAvailable}><ArrowUp size={19}/></button>}</div></form>
      </div></div>
     </section>
    </main>
@@ -1289,7 +1311,7 @@ function App(){
    onNewCourse={()=>{if(!busy&&!uploading&&!loadingCourse)setAdding(true)}}
    onOpenSettings={()=>showSettings()}
   />
-  {settingsOpen&&<SettingsPage revision={revision} initialSection={settingsSection} courses={managedCourses||courses} activeCourseId={courseId} currentSourceId={currentReadingSourceId} conversationBusy={busy||uploading} loading={settingsLoading} loadError={settingsError} preset={preset} onPresetChange={value=>{setPreset(value);setError('')}} presetConfigs={presetConfigs} onSavePresetConfigs={savePresetConfigs} onResetPresetConfigs={resetPresetConfigs} fastMode={fastMode} onToggleFastMode={saveFastMode} catalogModels={catalogModels} onRefreshModels={refreshModels} status={status} leftOpen={leftOpen} onToggleLeftOpen={()=>setLeftOpen(v=>!v)} onResetLayout={resetLayoutWidths} onCreate={async name=>{await createManagedCourse(name);void loadSettingsCourses()}} onArchive={async(id,archived)=>{await archiveManagedCourse(id,archived);void loadSettingsCourses()}} onOpen={openManagedCourse} onChanged={()=>{refresh();refreshLearning();void loadSettingsCourses()}} onOpenSource={openSourceFromSettings} onSourcesDeleted={handleSourcesDeleted} onSourceRenamed={handleSourceRenamed} onClose={()=>setSettingsOpen(false)}/>}
+  {settingsOpen&&<SettingsPage revision={revision} initialSection={settingsSection} courses={managedCourses||courses} activeCourseId={courseId} currentSourceId={currentReadingSourceId} conversationBusy={busy||uploading} loading={settingsLoading} loadError={settingsError} preset={preset} onPresetChange={value=>{setPreset(value);setError('')}} presetConfigs={presetConfigs} onSavePresetConfigs={savePresetConfigs} onResetPresetConfigs={resetPresetConfigs} catalogModels={catalogModels} onRefreshModels={refreshModels} status={status} leftOpen={leftOpen} onToggleLeftOpen={()=>setLeftOpen(v=>!v)} onResetLayout={resetLayoutWidths} onCreate={async name=>{await createManagedCourse(name);void loadSettingsCourses()}} onArchive={async(id,archived)=>{await archiveManagedCourse(id,archived);void loadSettingsCourses()}} onOpen={openManagedCourse} onChanged={()=>{refresh();refreshLearning();void loadSettingsCourses()}} onOpenSource={openSourceFromSettings} onSourcesDeleted={handleSourcesDeleted} onSourceRenamed={handleSourceRenamed} onClose={()=>setSettingsOpen(false)}/>}
  </div>
 }
 createRoot(document.getElementById('root')!).render(<React.StrictMode><I18nProvider><App/></I18nProvider></React.StrictMode>)

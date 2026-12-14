@@ -193,7 +193,7 @@ export function HtmlReader(props:HtmlReaderProps){
           {localSaved?<Check size={14}/>:<Bookmark size={14}/>}
           <span>{localSaved?t('app.saved'):saving?t('app.saving'):t('study.saveToPractice')}</span>
         </button>}
-        {props.kind==='canvas'&&props.onAskAboutCanvas&&<button type="button" className="doc-reader-pill-btn" onClick={()=>props.onAskAboutCanvas?.(props.canvas)} title={t('doc.askCanvasTitle')}><MessageSquareQuote size={14}/><span>{t('doc.ask')}</span></button>}
+        {props.kind==='canvas'&&props.onAskAboutCanvas&&<button type="button" className="doc-reader-icon" onClick={()=>props.onAskAboutCanvas?.(props.canvas)} aria-label={t('doc.askCanvasTitle')} title={t('doc.askCanvasTitle')}><MessageSquareQuote size={15}/></button>}
       <details className="viz-more" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false}} onKeyDown={e=>{if(e.key==='Escape')e.currentTarget.open=false}}>
        <summary title={zh?'更多操作':'More actions'} aria-label={zh?'更多操作':'More actions'}><Ellipsis size={16}/></summary>
        <div onClick={e=>{e.currentTarget.closest('details')!.open=false}}>
@@ -224,7 +224,7 @@ export function HtmlReader(props:HtmlReaderProps){
     {note!==null&&<div className="viz-note"><textarea maxLength={4000} autoFocus value={note} onChange={e=>{setNote(e.target.value);if(noteKey)writeDraft(noteKey,e.target.value)}} placeholder={zh?'记录观察结果…':'Your observations…'}/><button disabled={noteBusy} onClick={saveNote}>{zh?'存为交互笔记':'Save interactive note'}</button><button disabled={noteBusy} onClick={()=>{writeDraft(noteKey,null);setNote(null)}}>{t('app.cancel')}</button></div>}
     {noteName&&<button className="viz-confirm" onClick={()=>setNoteName('')}>✓ {noteName}</button>}
     {ask&&props.kind==='canvas'&&<div className="teaching-canvas-ask-bar"><div className="teaching-canvas-ask-copy">{ask}</div>
-     <div className="teaching-canvas-ask-actions"><button onClick={()=>{props.onAsk?.(ask);setAsk('')}}>{zh?'发送':'Send'}</button><button onClick={()=>setAsk('')}>{zh?'取消':'Cancel'}</button></div></div>}
+     <div className="teaching-canvas-ask-actions"><button className="teaching-canvas-ask-send" onClick={()=>{props.onAsk?.(ask);setAsk('')}}>{zh?'发送':'Send'}</button><button className="teaching-canvas-ask-cancel" onClick={()=>setAsk('')}>{zh?'取消':'Cancel'}</button></div></div>}
     {saveError&&<div className="doc-reader-top-alert is-error" role="alert">{saveError}</div>}
     {props.kind==='file'&&(warning||truncated)&&<div className="doc-reader-top-alert is-warn" role="status">{warning||t('doc.htmlTruncated')}</div>}
     {props.kind==='file'&&error&&fileHtml!==null&&<div className="doc-reader-top-alert is-error" role="alert">{error}</div>}

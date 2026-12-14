@@ -48,7 +48,7 @@
   - 配合可选 RDKit + `codex-organic-chem` 引擎支持分子结构式、有机反应式、电子流弯箭头机理图、**选择性显式氢（按原子拆分特定 H）与指向箭头/标注修饰**，并按视口渐进渲染以保持长对话阅读位置稳定。
   - 内置本地 Python 科学计算、统计分析与只读 Excel（XLSX / XLSM）读取工具。
 - **跨课程日常日程与 `.ics` 导出**：自动沉淀考试、作业、截止日期、评分规则等课程要求，保留原文引用、适用条件与更正历史；支持**本课 / 全部课程聚合视图、倒计时徽章**与**手动下载标准 `.ics` 日历文件**（不自动写入系统外部日历）。
-- **可自定义模型与思考强度**：在「设置（`⌘,`）→ 偏好与状态」中，可从当前 Codex 账号暴露的全部模型和推理强度里，分别为 **Fast / Default / Deep** 三档自由配置模型与思考强度。
+- **可自定义模型与思考强度**：点击输入框下方的档位，用滑块选择思考预设，独立切换 Fast Mode 或为本次提问启用可视化。在「设置（`⌘,`）→ 偏好与状态」中，可从当前 Codex 账号暴露的全部模型和推理强度里，分别为 **Fast / Medium / Deep** 三档自由配置模型与思考强度。
 
 ### 系统要求与前置依赖
 
@@ -56,7 +56,7 @@
 - **必装前置组件：兼容的 Codex CLI 与登录状态**
   - Study Studio 通过本机 [Codex CLI](https://developers.openai.com/codex/cli/)（`codex app-server`）连接模型服务。
   - 请先安装并登录 Codex CLI，确保 `~/.codex/auth.json` 为已存在的**常规登录文件**（应用会在独立运行目录中通过符号链接复用该文件，不修改全局 Codex 配置；应用本身不包含登录界面，也不读取仅保存在系统钥匙串中的登录凭证）。
-  - Fast / Default / Deep 默认在 [`shared/model-presets.mjs`](shared/model-presets.mjs) 与 [`server/model-policy.mjs`](server/model-policy.mjs) 中预设为 GPT-6.1 Terra medium / high 与 GPT-6.2 Astra high，可在设置中改为你当前账号可用的任意模型；课程头像另需 GPT-6 Astra high。具体模型名称和 Codex 实验接口不保证适用于所有账号或 CLI 版本。
+  - Fast / Medium / Deep 默认在 [`shared/model-presets.mjs`](shared/model-presets.mjs) 与 [`server/model-policy.mjs`](server/model-policy.mjs) 中预设为 GPT-6.1 Terra medium / high 与 GPT-6.2 Astra high，可在设置中改为你当前账号可用的任意模型；课程头像另需 GPT-6 Astra high。具体模型名称和 Codex 实验接口不保证适用于所有账号或 CLI 版本。
 
 | 组件 | 必要性 | 用途与说明 | 安装方式 / 默认路径 |
 | --- | --- | --- | --- |
@@ -107,7 +107,7 @@
      ```
    - 也可在尝试打开后，前往 **系统设置 → 隐私与安全性** 底部点击 **「仍要打开」**。
 6. **在应用内确认模型配置**：
-   - 打开后按 `⌘,` 进入 **设置 → 偏好与状态**，确认 Codex 状态为「已连接」；若默认预设模型在当前账号中不可用，点击 **「刷新模型」** 并为 Fast / Default / Deep 选择可用模型即可开始学习。
+   - 打开后按 `⌘,` 进入 **设置 → 偏好与状态**，确认 Codex 状态为「已连接」；若默认预设模型在当前账号中不可用，点击 **「刷新模型」** 并为 Fast / Medium / Deep 选择可用模型即可开始学习。
 
 > **升级提示**：覆盖安装新版前，请先确认没有正在生成的回复或未发送草稿，按 `⌘Q` 完全退出 Study Studio，再将新版 `Study Studio.app` 拖入 `/Applications` 替换。你的课程文件（`~/Documents/StudyStudio/`）与应用数据（`~/Library/Application Support/Study Studio/data/`）独立存放，不会被清除。
 
@@ -196,7 +196,7 @@ npm run dev:ui
 | --- | --- |
 | 打开 `.app` 提示「已损坏，无法打开」或「无法验证开发者」 | 安装包为 ad-hoc 签名，执行 `xattr -dr com.apple.quarantine "/Applications/Study Studio.app"` 后重新打开。 |
 | 界面显示「Codex 启动失败」或「未找到可复用的 Codex 登录文件」 | 1. 确认已安装 Codex CLI 且运行 `codex login` 生成常规文件 `~/.codex/auth.json`。<br>2. 若 `codex` 安装在 nvm / fnm / Volta 等非标准路径，可建立软链到 `/opt/homebrew/bin/codex`，或在终端运行 `STUDY_CODEX_BIN="$(command -v codex)" open "/Applications/Study Studio.app"`。<br>3. 查看本机后端日志排查细节：`tail -n 100 ~/Library/Application\ Support/Study\ Studio/server.log`。 |
-| 提示「当前账号暂无可用模型」或「某档位配置的模型暂不可用」 | 打开 **设置（`⌘,`）→ 偏好与状态**，点击 **「刷新模型」**，为 Fast / Default / Deep 切换为当前账号可用的模型与思考强度。 |
+| 提示「当前账号暂无可用模型」或「某档位配置的模型暂不可用」 | 打开 **设置（`⌘,`）→ 偏好与状态**，点击 **「刷新模型」**，为 Fast / Medium / Deep 切换为当前账号可用的模型与思考强度。 |
 | AI 表示无法读取 PDF 页面内容 | 未安装 Poppler 或路径不对：执行 `brew install poppler`，确认 `/opt/homebrew/bin/pdftoppm` 存在。 |
 | 化学结构式卡片提示绘图失败 | 未配置化学引擎：确认 `~/.local/share/codex-organic-chem/.venv/bin/python` 已安装 RDKit 与 `codex-organic-chem`，或正确设置了 `STUDY_CHEM_PYTHON`。 |
 | 启动提示「另一个学习平台正在运行」或端口 `4317` 占用 | 先退出正在运行的 Study Studio 或旧的 `npm start` 进程；浏览器开发模式可通过 `STUDY_PORT=4318 npm start` 更换端口。 |
@@ -271,7 +271,7 @@ npm run dev:ui
   - With the optional RDKit + `codex-organic-chem` engine, renders molecular structures, organic reactions, curved-arrow mechanisms, **selective explicit hydrogens, and pointer-arrow/label annotations** progressively near the viewport without jumping your reading position.
   - Local Python math, statistics, and read-only Excel (XLSX / XLSM) analysis tools.
 - **Cross-course schedule & `.ics` export:** Tracks exams, assignments, deadlines, and grading rules with original source quotes, conditions, and revision history; supports **This Course / All Courses aggregation, countdown badges**, and **manual standard `.ics` calendar export** (never auto-writes external calendars).
-- **Flexible model & reasoning presets:** Configure **Fast / Default / Deep** in **Settings (`⌘,`) → General** using any models and reasoning efforts exposed by your Codex account.
+- **Flexible model & reasoning presets:** Click the preset below the composer to adjust the slider, toggle Fast Mode or request a visualization for this turn. Configure **Fast / Medium / Deep** in **Settings (`⌘,`) → General** using any models and reasoning efforts exposed by your Codex account.
 
 ### System Requirements & Prerequisites
 
@@ -279,7 +279,7 @@ npm run dev:ui
 - **Required prerequisite: Compatible Codex CLI & authentication**
   - Study Studio connects to models through a local [Codex CLI](https://developers.openai.com/codex/cli/) (`codex app-server`).
   - Install and sign in to Codex CLI first so that `~/.codex/auth.json` exists as a **regular file**. Study Studio reuses it via a symlink inside an isolated runtime directory without modifying your global Codex configuration. There is no built-in login screen, and credentials stored exclusively in the system keychain are not supported.
-  - Fast / Default / Deep default in [`shared/model-presets.mjs`](shared/model-presets.mjs) and [`server/model-policy.mjs`](server/model-policy.mjs) to GPT-6.1 Terra medium / high and GPT-6.2 Astra high, and can be remapped in Settings to any model available on your account. Course avatar generation additionally uses GPT-6 Astra high. Model names and Codex experimental interfaces are not guaranteed across every account or CLI release.
+  - Fast / Medium / Deep default in [`shared/model-presets.mjs`](shared/model-presets.mjs) and [`server/model-policy.mjs`](server/model-policy.mjs) to GPT-6.1 Terra medium / high and GPT-6.2 Astra high, and can be remapped in Settings to any model available on your account. Course avatar generation additionally uses GPT-6 Astra high. Model names and Codex experimental interfaces are not guaranteed across every account or CLI release.
 
 | Component | Requirement | Purpose & Notes | Setup / Default Path |
 | --- | --- | --- | --- |
@@ -330,7 +330,7 @@ For **Apple Silicon Macs (macOS 14+)** — no local Node.js or Swift build toolc
      ```
    - Alternatively, go to **System Settings → Privacy & Security** and click **Open Anyway**.
 6. **Verify models in Settings:**
-   - Press `⌘,` to open **Settings → General**, confirm Codex shows **Connected**, and click **Refresh Models** if you want to remap Fast / Default / Deep to models available on your account.
+   - Press `⌘,` to open **Settings → General**, confirm Codex shows **Connected**, and click **Refresh Models** if you want to remap Fast / Medium / Deep to models available on your account.
 
 > **Upgrading:** Save any unsent drafts and completely quit Study Studio (`⌘Q`) before replacing `/Applications/Study Studio.app`. Your course materials (`~/Documents/StudyStudio/`) and application data (`~/Library/Application Support/Study Studio/data/`) are stored outside the app bundle and remain intact.
 
@@ -415,7 +415,7 @@ Neither the packaged `.app` nor `npm ci` bundles Poppler or the chemistry Python
 | --- | --- |
 | *"Study Studio is damaged and can't be opened"* or *"unidentified developer"* | Ad-hoc signed download quarantined by Gatekeeper. Run `xattr -dr com.apple.quarantine "/Applications/Study Studio.app"` and reopen. |
 | *"Codex failed to start"* or missing auth file | 1. Confirm Codex CLI is installed and `codex login` created a regular `~/.codex/auth.json` file.<br>2. If `codex` lives under nvm / fnm / Volta, symlink it to `/opt/homebrew/bin/codex` or launch via `STUDY_CODEX_BIN="$(command -v codex)" open "/Applications/Study Studio.app"`.<br>3. Check logs: `tail -n 100 ~/Library/Application\ Support/Study\ Studio/server.log`. |
-| *"No models available"* or preset unavailable warning | Open **Settings (`⌘,`) → General**, click **Refresh Models**, and assign models supported by your Codex account to Fast / Default / Deep. |
+| *"No models available"* or preset unavailable warning | Open **Settings (`⌘,`) → General**, click **Refresh Models**, and assign models supported by your Codex account to Fast / Medium / Deep. |
 | Agent cannot read PDF slide pages | Install Poppler (`brew install poppler`) and verify `/opt/homebrew/bin/pdftoppm` exists. |
 | Chemical structure card reports render failure | Verify `~/.local/share/codex-organic-chem/.venv/bin/python` has RDKit and `codex-organic-chem` installed, or set `STUDY_CHEM_PYTHON`. |
 | Port `4317` already in use / another instance running | Quit any existing Study Studio app or `npm start` process. In browser mode, override via `STUDY_PORT=4318 npm start`. |

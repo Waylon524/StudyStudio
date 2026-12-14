@@ -3,7 +3,7 @@ import {constants} from 'node:fs'
 import {randomUUID} from 'node:crypto'
 import {restoreTurnMessages} from '../shared/inline-render.mjs'
 import {isContinuationMessage} from '../shared/continuation.mjs'
-import {PAGE_SIZE} from './thread-history.mjs'
+import {PAGE_SIZE,turnAnchor} from './thread-history.mjs'
 
 const compact=s=>String(s||'').normalize('NFKC').replace(/\s+/g,'')
 const preview=s=>String(s||'').replace(/\[([^\]]+)\]\(study-source:[^)]+\)/g,'$1').replace(/[#*_>]/g,'').replace(/\s+/g,' ').trim().slice(0,95)
@@ -96,7 +96,8 @@ export function directory({turns}){
  let previous
  for(const [i,turn] of turns.entries()){
   const page=Math.floor((turns.length-i-1)/PAGE_SIZE)
-  for(const m of turn.messages)if(m.favorite)favorites.unshift({id:m.id,page,title:preview(m.text)||m.reader?.name||'…',at:turn.at})
+  const anchor=turnAnchor(turn.messages)
+  if(anchor&&turn.messages.some(m=>m.favorite))favorites.unshift({id:anchor.id,page,title:preview(turn.messages.find(m=>m.role==='user')?.text||anchor.text)||anchor.reader?.name||'…',at:turn.at})
   const user=turn.messages.find(m=>m.role==='user')||turn.messages[0]
   if(!user)continue
   const name=user.reader?.name,words=terms(user.text?.slice(0,300)),last=topics.at(-1)
@@ -116,7 +117,10 @@ export function annotate(data,request){
  for(const t of data.turns){
   const m=t.messages.find(m=>m.id===request.id)
   if(!m)continue
-  if(typeof request.favorite==='boolean')m.favorite=request.favorite
+  if(typeof request.favorite==='boolean'){
+   const anchor=turnAnchor(t.messages)
+   for(const item of t.messages)item.favorite=item===anchor&&request.favorite
+  }
   else if(typeof request.title==='string')t.title=request.title.trim().slice(0,100)
   else throw Error('无效的历史记录操作')
   return true

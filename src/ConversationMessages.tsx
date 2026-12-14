@@ -1,5 +1,5 @@
 import {memo,useMemo,useState,type ReactNode} from 'react'
-import {Star,CornerDownRight,BookmarkPlus,Check,Copy,ExternalLink,FileText} from 'lucide-react'
+import {Star,CornerDownRight,NotebookPen,Check,Copy,BookOpen,FileText,ChevronDown} from 'lucide-react'
 import {Markdown} from './Markdown'
 import {StudyProvider,StudySpecBlock} from './StudyComponents'
 import {splitInlineRenders,stripInlineRenderDirectives} from '../shared/inline-render.mjs'
@@ -8,7 +8,7 @@ import type {CanvasLayout,CanvasSpec,OpenCanvasMeta,StudyContextValue,StudyRende
 
 export type MessageAttachment={id:string;name:string;mime:string;scope?:'chat'|'material';url?:string;warning?:string}
 export type Evidence={sourceId:string,name:string,page?:number,quote?:string,hash:string,visual?:boolean}
-export type ConversationMessage={originalThread?:string;branch?:{id:string,title:string};favorite?:boolean;evidence?:Evidence[];savedNote?:{sourceId:string;name:string};reader?:{sourceId:string;name:string;page?:number;section?:number};id:string;role:'user'|'assistant';text:string;attachments?:MessageAttachment[];renders?:StudyRenderEntry[];streaming?:boolean;incomplete?:boolean}
+export type ConversationMessage={originalThread?:string;branch?:{id:string,title:string};favorite?:boolean;turnEnd?:boolean;evidence?:Evidence[];savedNote?:{sourceId:string;name:string};reader?:{sourceId:string;name:string;page?:number;section?:number};id:string;role:'user'|'assistant';text:string;attachments?:MessageAttachment[];renders?:StudyRenderEntry[];streaming?:boolean;incomplete?:boolean}
 type Props={
   messages:ConversationMessage[]
   courseId:string
@@ -91,6 +91,7 @@ const Message=memo(function Message({
 }:MessageProps){
   const {t}=useI18n()
   const zh=useI18n().locale==='zh-CN'
+  const [sourcesOpen,setSourcesOpen]=useState(false)
   const [copied,setCopied]=useState(false)
   const [savingNote,setSavingNote]=useState(false)
   const [savedNote,setSavedNote]=useState<{sourceId:string;name:string}|null>(message.savedNote||null)
@@ -114,6 +115,13 @@ const Message=memo(function Message({
     message.role==='assistant'?stripInlineRenderDirectives(message.text,message.renders,{mode:'plain'}):message.text
   ,[message.role,message.text,message.renders])
   const showActions=message.role==='assistant'&&!message.streaming&&!message.incomplete&&Boolean(cleanCopyText.trim())&&!PURE_STUDY_FENCE.test(message.text.trim())
+
+  const sources=message.evidence||[]
+  const starLabel=message.favorite?(zh?'取消收藏':'Unstar'):(zh?'收藏':'Star')
+  const branchLabel=zh?'深入讨论':'Explore'
+  const noteLabel=savedNote?t('msg.openSavedNote'):savingNote?t('app.saving'):t('msg.saveAsNote')
+  const sourceName=(e:Evidence)=>e.name+(e.page?' · '+e.page:'')
+  const sourceInfo=(e:Evidence)=>(e.quote?(zh?'原文匹配':'Exact match'):e.visual?(zh?'已看图':'Viewed'):(zh?'已读取':'Read'))+' · '+sourceName(e)+(e.quote?'\n'+e.quote:'')
 
   async function copyReply(){
     try{
@@ -159,32 +167,34 @@ const Message=memo(function Message({
           }
           return null
         })}
-        {!!message.evidence?.length&&<div className="source-chips">{message.evidence.map((e,i)=><button key={i} title={e.quote||e.name} onClick={()=>onEvidence?.(e)}>
-          <small>{e.quote?(zh?'原文匹配':'Exact match'):e.visual?(zh?'已看图':'Viewed'):(zh?'已读取':'Read')}</small> {e.name}{e.page?' · '+e.page:''}
-        </button>)}</div>}
         {message.incomplete&&<span className="answer-incomplete">{t('app.replyIncomplete')}</span>}
-        {showActions&&<div className={'message-actions'+(savedNote||saveError?' is-visible':'')}>
-          <button type="button" className="message-action-btn" onClick={()=>void copyReply()} title={t('msg.copyMarkdownTitle')}>
-            {copied?<Check size={13}/>:<Copy size={13}/>}
-            <span>{copied?t('app.copied'):t('msg.copyMarkdown')}</span>
-          </button>
-          {savedNote
-            ?<button type="button" className="message-action-btn is-saved" onClick={()=>onOpenSource(savedNote.sourceId)} title={savedNote.name}>
-              <Check size={13}/>
-              <span>{t('msg.openSavedNote')}</span>
-              <ExternalLink size={11}/>
-            </button>
-            :<button type="button" className="message-action-btn" disabled={savingNote} onClick={()=>void saveAsNote()} title={t('msg.saveAsNoteTitle')}>
-              <BookmarkPlus size={13}/>
-              <span>{savingNote?t('app.saving'):t('msg.saveAsNote')}</span>
-            </button>}
-          {saveError&&<span className="message-action-error" role="alert">{saveError}</span>}
-        </div>}
       </>}
-    {!message.streaming&&onStar&&onBranch&&<div className="timeline-actions">
-      <button aria-pressed={!!message.favorite} title={message.favorite?(zh?'取消收藏':'Unstar'):(zh?'收藏':'Star')} onClick={()=>onStar(message)}><Star size={14} fill={message.favorite?'currentColor':'none'}/></button>
-      <button onClick={()=>onBranch(message)}><CornerDownRight size={13}/>{zh?'深入讨论':'Explore'}</button>
-    </div>}
+    {!message.streaming&&(message.turnEnd??(message.role==='assistant'))&&<>
+      <div className="message-actions" role="group" aria-label={zh?'本轮操作':'Turn actions'}>
+        {showActions&&<>
+          <button type="button" onClick={()=>void copyReply()} title={copied?t('app.copied'):t('msg.copyMarkdownTitle')} aria-label={copied?t('app.copied'):t('msg.copyMarkdown')}>
+            {copied?<Check size={15}/>:<Copy size={15}/>}
+          </button>
+          <button type="button" disabled={savingNote} className={savedNote?'is-saved':''} aria-label={noteLabel}
+            title={savedNote?noteLabel+' · '+savedNote.name:t('msg.saveAsNoteTitle')}
+            onClick={()=>savedNote?onOpenSource(savedNote.sourceId):void saveAsNote()}>
+            {savedNote?<BookOpen size={16}/>:<NotebookPen size={16}/>}
+          </button>
+        </>}
+        {onStar&&<button type="button" aria-pressed={!!message.favorite} title={starLabel} aria-label={starLabel} onClick={()=>onStar(message)}>
+          <Star size={16} fill={message.favorite?'currentColor':'none'}/>
+        </button>}
+        {onBranch&&<button type="button" aria-label={branchLabel} title={branchLabel} onClick={()=>onBranch(message)}><CornerDownRight size={16}/></button>}
+        {sources.length===1&&<button type="button" className="turn-source" title={sourceInfo(sources[0])} onClick={()=>onEvidence?.(sources[0])}>
+          <FileText size={14}/><span>{sources[0].name}</span>{sources[0].page?' · '+sources[0].page:''}
+        </button>}
+        {sources.length>1&&<button type="button" className="turn-source" aria-expanded={sourcesOpen} onClick={()=>setSourcesOpen(o=>!o)}>
+          <FileText size={14}/>{zh?sources.length+' 处来源':sources.length+' sources'}<ChevronDown size={13}/>
+        </button>}
+      </div>
+      {sourcesOpen&&sources.length>1&&<div className="source-chips">{sources.map((e,i)=><button key={i} type="button" title={sourceInfo(e)} onClick={()=>onEvidence?.(e)}>{sourceName(e)}</button>)}</div>}
+      {saveError&&<span className="message-action-error" role="alert">{saveError}</span>}
+    </>}
   </article>
 })
 

@@ -24,7 +24,7 @@ assert.throws(()=>checkedEffort('bad effort!'),/思考强度/);
 assert.deepEqual(THINKING_PRESETS,['fast','default','deep']);
 for(const [preset,model,effort] of [['fast',MODEL_ID,'medium'],['default',MODEL_ID,'high'],['deep',DEEP_MODEL_ID,'high']]){
   assert.deepEqual(checkedTurn(model,effort),{model,effort});
-  assert.deepEqual(thinkingPreset(preset),{label:preset==='fast'?'Fast':preset==='default'?'Default':'Deep',model,effort});
+  assert.deepEqual(thinkingPreset(preset),{label:preset==='fast'?'Fast':preset==='default'?'Medium':'Deep',model,effort});
 }
 
 // Custom overrides flow cleanly into thinkingPreset and normalizePresetConfigs
@@ -34,7 +34,7 @@ const custom=normalizePresetConfigs({
   deep:{model:'gpt-plain',effort:null},
 });
 assert.deepEqual(thinkingPreset('fast',custom),{label:'Fast',model:'gpt-6.1-sol',effort:'low'});
-assert.deepEqual(thinkingPreset('default',custom),{label:'Default',model:MODEL_ID,effort:'xhigh'});
+assert.deepEqual(thinkingPreset('default',custom),{label:'Medium',model:MODEL_ID,effort:'xhigh'});
 assert.deepEqual(thinkingPreset('deep',custom),{label:'Deep',model:'gpt-plain',effort:null});
 assert.equal(effortLabel('xhigh'),'极高 (xhigh)');
 assert.equal(effortLabel(null),'默认');
@@ -122,4 +122,4 @@ for(const [model,effort] of [[DEEP_MODEL_ID,'medium'],['gpt-6.1-sol','xhigh'],['
 bridge.models=[terra];now=61001;bridge.calls=[];await assert.rejects(bridge.turn('lesson','x',DEEP_MODEL_ID,'high'),/没有/);assert.deepEqual(bridge.calls.map(value=>value.method),['model/list'],'expired catalog cannot silently retain an unavailable model');
 bridge.calls=[];await bridge.turn('lesson','x',MODEL_ID,'medium');assert.deepEqual(bridge.calls.map(value=>value.method),['turn/start'],'configured catalog model remains usable');
 assert.equal(DEFAULT_PRESET_CONFIGS.fast.model,MODEL_ID);
-console.log('Model policy passed: full Codex catalog exposure, exact model+effort validation, custom Fast/Default/Deep preset configs, non-reasoning model support, and no silent fallback.');
+console.log('Model policy passed: full Codex catalog exposure, exact model+effort validation, custom Fast/Medium/Deep preset configs, non-reasoning model support, and no silent fallback.');

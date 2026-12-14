@@ -8,7 +8,7 @@ export const THINKING_PRESETS=Object.freeze(['fast','default','deep']);
 
 export const DEFAULT_PRESET_CONFIGS=Object.freeze({
   fast:Object.freeze({label:'Fast',model:MODEL_ID,effort:'medium'}),
-  default:Object.freeze({label:'Default',model:MODEL_ID,effort:'high'}),
+  default:Object.freeze({label:'Medium',model:MODEL_ID,effort:'high'}),
   deep:Object.freeze({label:'Deep',model:DEEP_MODEL_ID,effort:'high'}),
 });
 
@@ -44,7 +44,7 @@ export function normalizePresetConfigs(raw){
 }
 
 export function thinkingPreset(value,configs){
-  if(!Object.hasOwn(DEFAULT_PRESET_CONFIGS,value))throw Error('思考预设只能选择 Fast、Default 或 Deep。');
+  if(!Object.hasOwn(DEFAULT_PRESET_CONFIGS,value))throw Error('思考预设只能选择 Fast、Medium 或 Deep。');
   const fallback=DEFAULT_PRESET_CONFIGS[value];
   const entry=configs&&typeof configs==='object'&&Object.prototype.hasOwnProperty.call(configs,value)?configs[value]:null;
   if(!entry)return fallback;
@@ -83,7 +83,7 @@ export function effortLabel(effort,locale='zh-CN'){
 }
 
 // The old preference overloaded xhigh as a UI sentinel. It never becomes the
-// new request's effort, and the old high preference remains Default/Terra.
+// new request's effort, and the old high preference remains Medium/Terra.
 export function restoreThinkingPreset(value,legacyEffort){
   if(THINKING_PRESETS.includes(value))return value;
   return legacyEffort==='xhigh'?'deep':legacyEffort==='high'?'default':'fast';

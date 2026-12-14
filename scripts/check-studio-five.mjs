@@ -22,6 +22,16 @@ async function archive(list){
  return Buffer.concat(parts)
 }
 try{
+ const legacy={turns:[{messages:[{id:'q',role:'user',text:'question',favorite:true},{id:'a',role:'assistant',text:'answer',favorite:true}]}]}
+ const page=()=>historyPage(legacy,{}).messages
+ assert.deepEqual(directory(legacy).favorites.map(m=>m.id),['a'])
+ assert.equal(page()[0].turnEnd,false)
+ legacy.turns[0].messages[1].favorite=false
+ assert.equal(page()[1].favorite,true)
+ annotate(legacy,{id:'a',favorite:false})
+ assert.equal(directory(legacy).favorites.length,0)
+ annotate(legacy,{id:'q',favorite:true})
+ assert.deepEqual(page().map(m=>m.favorite),[false,true])
  assert.deepEqual(visualPages('3, 5–6，6、1',8),[3,5,6,1])
  for(const v of ['1-7','4,3,2,1,8,7,6','999','0','2-1','-1','','1.2',null])assert.throws(()=>visualPages(v,8))
  const base=await store.initCourse(a)
